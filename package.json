@@ -43,9 +43,10 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
+    "check:structure": "node scripts/structure/check-line-limit.mjs && knip --no-progress",
     "format": "biome check --write .",
     "test": "vitest run",
-    "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run build"
+    "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run check:structure && pnpm run test && pnpm run build"
   },
   "dependencies": {
     "dompurify": "^3.4.16",
@@ -54,6 +55,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
     "@types/node": "26.6.6",
+    "knip": "6.47.0",
     "parse5": "8.1.0",
     "typescript": "7.0.2",
     "vitest": "5.1.0",
