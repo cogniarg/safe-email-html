@@ -1,0 +1,2 @@
+# This list only shrinks: split a long file instead of adding it here.
+src/sanitize.ts

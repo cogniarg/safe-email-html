@@ -1,0 +1,8 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
+  // Knip reads package.json exports, Vitest and TypeScript on its own. These
+  // entries are the files only CI or a script name runs.
+  "entry": ["scripts/structure/*.mjs", "test/runtime-smoke.js"],
+  // CI's workerd smoke test imports wrangler from an inline `node -e` script.
+  "ignoreDependencies": ["wrangler"]
+}
