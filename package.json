@@ -53,12 +53,12 @@
     "linkedom": "^0.18.12"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.4",
-    "@types/node": "26.6.6",
-    "knip": "6.47.0",
-    "parse5": "8.1.0",
+    "@biomejs/biome": "2.6.9",
+    "@types/node": "26.6.11",
+    "knip": "6.49.0",
+    "parse5": "8.1.1",
     "typescript": "7.0.2",
-    "vitest": "5.1.0",
-    "wrangler": "4.156.2"
+    "vitest": "5.1.2",
+    "wrangler": "4.169.0"
   }
 }
