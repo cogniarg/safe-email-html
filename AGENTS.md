@@ -58,5 +58,8 @@ project will follow, use `grill-architecture`.
 
 `pnpm run check:structure` runs knip (unused files, exports and dependencies)
 and a 500-line limit on every source file, tests included. CI runs it as its
-own job. Neither check has an exemption list: fix a violation, never record
-it.
+own job.
+
+Fix what the checks report. When a line truly needs an exception, suppress it
+inline at that line with its reason; config only selects rules and names
+generated, vendored and build files.
