@@ -6,7 +6,5 @@
     "scripts/structure/*.mjs",
     // Imported only by the Bun, Deno and workerd jobs in CI.
     "test/runtime-smoke.js"
-  ],
-  // CI's workerd smoke test imports wrangler from an inline `node -e` script.
-  "ignoreDependencies": ["wrangler"]
+  ]
 }
