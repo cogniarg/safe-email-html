@@ -7,15 +7,17 @@ export {
   signTarget,
   verifyTargetSignature,
 } from "./link-signing.js"
-export type {
-  RemoteImageMode,
-  SanitizedInboundHtml,
-  SanitizeInboundHtmlInput,
-} from "./sanitize.js"
+export type { RemoteImageMode } from "./mediated-urls.js"
 export {
   MAX_INLINE_IMAGES,
   MAX_PROXIED_REMOTE_IMAGES,
   MAX_REWRITTEN_REMOTE_LINKS,
+} from "./mediated-urls.js"
+export type {
+  SanitizedInboundHtml,
+  SanitizeInboundHtmlInput,
+} from "./sanitize.js"
+export {
   MAX_SANITIZED_HTML_CHARS,
   sanitizeInboundHtml,
 } from "./sanitize.js"

@@ -6,7 +6,7 @@ import {
   MAX_REWRITTEN_REMOTE_LINKS,
   MAX_SANITIZED_HTML_CHARS,
   sanitizeInboundHtml,
-} from "../src/sanitize.js"
+} from "../src/index.js"
 import { transactionalEmailHtml } from "./fixtures/transactional-email.js"
 import { renderChecked } from "./parser-differential.js"
 

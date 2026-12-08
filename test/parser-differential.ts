@@ -25,11 +25,8 @@ import {
   type RemoteImageMode,
   sanitizeInboundHtml,
 } from "../src/index.js"
-import {
-  ALLOWED_ATTR,
-  ALLOWED_STYLE_PROPERTIES,
-  ALLOWED_TAGS,
-} from "../src/sanitize.js"
+import { ALLOWED_STYLE_PROPERTIES } from "../src/inline-styles.js"
+import { ALLOWED_ATTR, ALLOWED_TAGS } from "../src/sanitize.js"
 
 type Node = DefaultTreeAdapterTypes.Node
 type Element = DefaultTreeAdapterTypes.Element
