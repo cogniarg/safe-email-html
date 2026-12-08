@@ -48,6 +48,7 @@
     "check:unused": "knip --no-progress",
     "format": "biome check --write .",
     "test": "vitest run",
+    "test:workerd": "node test/workerd-smoke.mjs",
     "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run check:structure && pnpm run test && pnpm run build"
   },
   "dependencies": {
