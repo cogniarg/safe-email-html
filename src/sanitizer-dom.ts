@@ -1,9 +1,8 @@
-import { parseHTML } from "linkedom"
-
 /**
  * The linkedom document DOMPurify runs on: structural types for the nodes the
  * sanitizer touches, and the shims DOMPurify needs to work on linkedom.
  */
+import { parseHTML } from "linkedom"
 
 // Minimal structural types for the linkedom values the sanitizer touches.
 // linkedom's published types resolve differently depending on whether the
