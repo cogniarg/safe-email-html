@@ -123,8 +123,9 @@ image route calls `openImage(request.url)`: a `remote` decision names the
 reader and the target, and you check that this reader may read the message
 before fetching. Hosts in `images.blockedDomains` come back `refused`.
 
-The fetch itself is yours: follow redirects manually, refuse private
-addresses, serve only PNG, JPEG, GIF and WebP identified by their bytes, and
+The fetch itself is yours: follow redirects manually and check every hop's
+host against the same blocklist (`openImage` checks only the signed target),
+refuse private addresses, serve only PNG, JPEG, GIF and WebP identified by their bytes, and
 put a deadline on the fetch. [The threat model](docs/threat-model.md) has the
 full list.
 
