@@ -1,136 +1,175 @@
 /**
- * Rewrites a sanitized document so every remote image and link becomes a
- * mediated URL: remote images are blanked or proxied, `cid:` images resolve
- * through the caller, and remote links go through the redirect.
+ * Rewrites a sanitized document so every image and link that could reach the
+ * network becomes a mediated URL: remote images are blanked or minted, `cid:`
+ * images are minted, remote links are minted, and every other href is
+ * dropped. The work per message is bounded, so attacker-controlled HTML
+ * cannot turn one render into unbounded cryptographic work.
  */
 
 import type { SanitizerDocument, SanitizerElement } from "./sanitizer-dom.js"
-import { isRemoteUrl, stripUrlControlCharacters } from "./url-policy.js"
+import {
+  boundLinkText,
+  isRemoteUrl,
+  stripUrlControlCharacters,
+} from "./url-policy.js"
 
-/**
- * Upper bound on signed external links emitted by one message render. Links
- * beyond the limit remain visible but inert, keeping attacker-controlled
- * HTML from turning one render into unbounded cryptographic work.
- */
+/** Links past this many per message stay visible but inert. */
 export const MAX_REWRITTEN_REMOTE_LINKS = 512
 
 /**
- * Upper bound on distinct remote images one opted-in render proxies; each
- * costs a signature here and an upstream fetch in the proxy. Repeats of an
- * image reuse its URL, and images past the limit stay blank.
+ * Distinct remote images one opted-in render mints; each costs a MAC here
+ * and an upstream fetch at the image route. Repeats of an image reuse its
+ * URL, and images past the limit stay blank.
  */
 export const MAX_PROXIED_REMOTE_IMAGES = 20
 
 /**
- * Upper bound on distinct `cid:` images one render resolves; each costs a
- * `buildInlineImageUrl` call, usually a signature. Repeats of a Content-ID
- * reuse its URL, and images past the limit stay blank.
+ * Distinct `cid:` images one render mints. Repeats of a Content-ID reuse its
+ * URL, and images past the limit stay blank.
  */
 export const MAX_INLINE_IMAGES = 50
 
-/** Whether remote images render via the proxy or stay disabled. */
-export type RemoteImageMode = "blocked" | "proxied"
-
-/** Builds the src of an opted-in remote image from its absolute URL. */
-export type RemoteImageUrlBuilder = (url: string) => Promise<string> | string
-
-/** Builds the src of a `cid:` image, or null when the message has none. */
-export type InlineImageUrlBuilder = (
-  contentId: string
-) => Promise<string | null> | string | null
-
-/** Builds the href of a rewritten remote link. */
-export type RedirectLinkUrlBuilder = (input: {
-  url: string
-  displayedText: string
-}) => Promise<string> | string
+/** Mints the mediated URL for each kind of reference a body can make. */
+export interface MediatedUrlMinter {
+  link(target: string, linkText: string): Promise<string>
+  remoteImage(target: string): Promise<string>
+  inlineImage(contentId: string): Promise<string>
+}
 
 /**
- * Rewrites every image and link in the document in place. Returns true when
- * the document referenced at least one remote image.
+ * Rewrites every image and link in the document in place, and returns
+ * whether it referenced at least one remote image. Without a minter, images
+ * stay blank and links inert. Remote images are minted only when
+ * `remoteImages` is set; inline images carry their bytes with the message,
+ * so loading them tells the sender nothing.
  */
 export async function rewriteMediatedUrls(
   document: SanitizerDocument,
-  {
-    remoteImages,
-    buildRemoteImageUrl,
-    buildInlineImageUrl,
-    buildRedirectLinkUrl,
-  }: {
-    remoteImages: RemoteImageMode
-    buildRemoteImageUrl: RemoteImageUrlBuilder
-    buildInlineImageUrl: InlineImageUrlBuilder
-    buildRedirectLinkUrl: RedirectLinkUrlBuilder
-  }
+  minter: MediatedUrlMinter | null,
+  { remoteImages }: { remoteImages: boolean }
 ): Promise<boolean> {
-  const hasRemoteImages = await rewriteImages(
-    document,
-    remoteImages,
-    buildRemoteImageUrl,
-    buildInlineImageUrl
-  )
-  await rewriteLinks(document, buildRedirectLinkUrl)
+  const [hasRemoteImages] = await Promise.all([
+    rewriteImages(document, minter, remoteImages),
+    rewriteLinks(document, minter),
+  ])
 
   return hasRemoteImages
 }
 
 async function rewriteImages(
   document: SanitizerDocument,
-  remoteImages: RemoteImageMode,
-  buildRemoteImageUrl: RemoteImageUrlBuilder,
-  buildInlineImageUrl: InlineImageUrlBuilder
+  minter: MediatedUrlMinter | null,
+  remoteImages: boolean
 ): Promise<boolean> {
   let hasRemoteImages = false
-  const proxiedUrls = new Map<string, string>()
-  const inlineUrls = new Map<string, string | null>()
+  const inline = new BoundedMints(MAX_INLINE_IMAGES)
+  const remote = new BoundedMints(MAX_PROXIED_REMOTE_IMAGES)
+  const sources: Array<[SanitizerElement, Promise<string> | undefined]> = []
 
   for (const image of document.querySelectorAll("img")) {
     const source = image.getAttribute("src")
 
-    if (!source || !isRemoteUrl(source)) {
-      const contentId = source ? inlineImageContentId(source) : null
-      let inlineUrl = contentId === null ? null : inlineUrls.get(contentId)
+    if (source !== null && isRemoteUrl(source)) {
+      hasRemoteImages = true
+      const absoluteSource = absolutizeRemoteUrl(source)
 
-      if (
-        contentId !== null &&
-        inlineUrl === undefined &&
-        inlineUrls.size < MAX_INLINE_IMAGES
-      ) {
-        inlineUrl = await buildInlineImageUrl(contentId)
-        inlineUrls.set(contentId, inlineUrl)
-      }
+      image.setAttribute("data-original-src", absoluteSource)
+      sources.push([
+        image,
+        minter && remoteImages
+          ? remote.mint(absoluteSource, () =>
+              minter.remoteImage(absoluteSource)
+            )
+          : undefined,
+      ])
+    } else if (source !== null) {
+      // Every other src is blanked unless it names an inline image.
+      // Schemeless srcs (including the empty string) resolve against the body
+      // route itself, so a message could fan out authenticated same-origin
+      // requests on every open. The frame CSP's img-src excludes data:, so
+      // data: URIs could not load anyway.
+      const contentId = inlineImageContentId(source)
 
-      // Every other non-remote src is blanked. Schemeless srcs (including
-      // the empty string) resolve against the body route itself, so a
-      // message could fan out authenticated same-origin requests on every
-      // open. The frame CSP's img-src excludes data:, so data: URIs could
-      // not load anyway.
-      if (source !== null) {
-        image.setAttribute("src", inlineUrl ?? "about:blank")
-      }
-
-      continue
+      sources.push([
+        image,
+        minter && contentId !== null
+          ? inline.mint(contentId, () => minter.inlineImage(contentId))
+          : undefined,
+      ])
     }
-
-    hasRemoteImages = true
-    const absoluteSource = absolutizeRemoteUrl(source)
-
-    image.setAttribute("data-original-src", absoluteSource)
-    let proxiedUrl = proxiedUrls.get(absoluteSource)
-
-    if (
-      remoteImages === "proxied" &&
-      proxiedUrl === undefined &&
-      proxiedUrls.size < MAX_PROXIED_REMOTE_IMAGES
-    ) {
-      proxiedUrl = await buildRemoteImageUrl(absoluteSource)
-      proxiedUrls.set(absoluteSource, proxiedUrl)
-    }
-
-    image.setAttribute("src", proxiedUrl ?? "about:blank")
   }
 
+  await Promise.all(
+    sources.map(async ([image, url]) =>
+      image.setAttribute("src", (await url) ?? "about:blank")
+    )
+  )
+
   return hasRemoteImages
+}
+
+/**
+ * Mints each distinct key once, concurrently, up to a bound; keys past the
+ * bound get no URL.
+ */
+class BoundedMints {
+  readonly #urls = new Map<string, Promise<string>>()
+
+  constructor(private readonly limit: number) {}
+
+  mint(key: string, build: () => Promise<string>): Promise<string> | undefined {
+    let url = this.#urls.get(key)
+
+    if (url === undefined && this.#urls.size < this.limit) {
+      url = build()
+      this.#urls.set(key, url)
+    }
+
+    return url
+  }
+}
+
+async function rewriteLinks(
+  document: SanitizerDocument,
+  minter: MediatedUrlMinter | null
+): Promise<void> {
+  const minted: Array<Promise<void>> = []
+
+  for (const anchor of document.querySelectorAll("a")) {
+    const href = anchor.getAttribute("href")
+
+    if (href !== null && isRemoteUrl(href)) {
+      // Everything navigable to a remote authority, including scheme-relative
+      // `//host/...` URLs, which the browser resolves to https, goes through
+      // the link confirmation.
+      if (minter === null || minted.length >= MAX_REWRITTEN_REMOTE_LINKS) {
+        anchor.removeAttribute("href")
+      } else {
+        const target = absolutizeRemoteUrl(href)
+        const linkText = boundLinkText(displayedLinkLabel(anchor))
+
+        minted.push(
+          minter
+            .link(target, linkText)
+            .then((url) => anchor.setAttribute("href", url))
+        )
+      }
+    } else if (href !== null && !isAllowedDirectLink(href)) {
+      // Only the explicitly non-web mail and telephone schemes may navigate
+      // directly. Relative references could re-enter this route, while other
+      // external schemes such as ftp: would bypass the link confirmation.
+      // That includes an empty href (DOMPurify trims whitespace-only ones to
+      // empty), which resolves to the body document itself.
+      anchor.removeAttribute("href")
+    }
+
+    // Sandboxed frames cannot navigate the top-level page; links must open
+    // as popups that escape the sandbox into a normal browsing context.
+    anchor.setAttribute("target", "_blank")
+    anchor.setAttribute("rel", "noopener noreferrer")
+  }
+
+  await Promise.all(minted)
 }
 
 /**
@@ -156,49 +195,8 @@ function inlineImageContentId(source: string): string | null {
   return contentId.replace(/^<(.+)>$/s, "$1")
 }
 
-async function rewriteLinks(
-  document: SanitizerDocument,
-  buildRedirectLinkUrl: RedirectLinkUrlBuilder
-): Promise<void> {
-  let rewrittenRemoteLinks = 0
-
-  for (const anchor of document.querySelectorAll("a")) {
-    const href = anchor.getAttribute("href")
-
-    if (href && isRemoteUrl(href)) {
-      // Everything navigable to a remote authority — including scheme-relative
-      // `//host/...` URLs, which the browser resolves to https — goes through
-      // the interstitial.
-      if (rewrittenRemoteLinks >= MAX_REWRITTEN_REMOTE_LINKS) {
-        anchor.removeAttribute("href")
-      } else {
-        anchor.setAttribute(
-          "href",
-          await buildRedirectLinkUrl({
-            url: absolutizeRemoteUrl(href),
-            displayedText: displayedLinkLabel(anchor),
-          })
-        )
-        rewrittenRemoteLinks += 1
-      }
-    } else if (href !== null && !isAllowedDirectLink(href)) {
-      // Only the explicitly non-web mail and telephone schemes may navigate
-      // directly. Relative references could re-enter this route, while other
-      // external schemes such as ftp: would bypass the signed interstitial.
-      // That includes an empty href (DOMPurify trims whitespace-only ones to
-      // empty), which resolves to the body document itself.
-      anchor.removeAttribute("href")
-    }
-
-    // Sandboxed frames cannot navigate the top-level page; links must open
-    // as popups that escape the sandbox into a normal browsing context.
-    anchor.setAttribute("target", "_blank")
-    anchor.setAttribute("rel", "noopener noreferrer")
-  }
-}
-
 /**
- * The link text shown on the confirmation page: the anchor's textContent
+ * The link text shown on the link confirmation: the anchor's textContent
  * plus its image alt text, which an image-only anchor renders while remote
  * images are blocked. textContent includes CSS-hidden text, so this is not
  * the label the browser displays, and nothing decides on it.

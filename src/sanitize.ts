@@ -2,15 +2,8 @@ import createDOMPurify from "dompurify"
 
 import { extractDocumentBody } from "./document-body.js"
 import { filterInlineStyles } from "./inline-styles.js"
-import {
-  type InlineImageUrlBuilder,
-  type RedirectLinkUrlBuilder,
-  type RemoteImageMode,
-  type RemoteImageUrlBuilder,
-  rewriteMediatedUrls,
-} from "./mediated-urls.js"
+import { type MediatedUrlMinter, rewriteMediatedUrls } from "./mediated-urls.js"
 import { createSanitizerWindow, parseSanitizerHtml } from "./sanitizer-dom.js"
-import { buildImgProxyUrl, buildRedirectUrl } from "./url-policy.js"
 
 /**
  * Upper bound on the HTML fed to the sanitizer. Inbound bodies beyond this
@@ -19,49 +12,8 @@ import { buildImgProxyUrl, buildRedirectUrl } from "./url-policy.js"
  */
 export const MAX_SANITIZED_HTML_CHARS = 1_000_000
 
-export interface SanitizeInboundHtmlInput {
-  html: string
-  messageId: string
-  remoteImages?: RemoteImageMode
-  /**
-   * Builds the src used for an opted-in remote image. Pass a signer here
-   * (see `createTargetSigner`) so image-proxy URLs are bound to this message
-   * and this exact image URL, and have the proxy reject anything unsigned.
-   * The sandboxed frame has an opaque origin, so the browser sends no
-   * `SameSite=Lax` session cookie with these requests: bind the reader and
-   * an expiry into the signature's `context` and authorize from that.
-   * Defaults to the unsigned URL shape, which is only safe for callers that
-   * inspect output without serving it.
-   */
-  buildRemoteImageUrl?: RemoteImageUrlBuilder
-  /**
-   * Builds the src of an image attached to the message itself and referenced
-   * as `cid:<Content-ID>`. It receives the Content-ID percent-decoded and
-   * without angle brackets, and returns the URL of your route that serves
-   * that attachment, or `null` when it has none. Only your app can map a
-   * Content-ID to a stored attachment, so without this every `cid:` image
-   * stays blank.
-   *
-   * These images load in both `remoteImages` modes: the bytes arrived with
-   * the message, so serving them tells the sender nothing. The Content-ID is
-   * still sender-controlled. Sign the URL (purpose `"inline-image"`) with the
-   * reader and an expiry in `context`, as for `buildRemoteImageUrl`, and
-   * return a same-origin URL: the frame CSP's `img-src 'self'` blocks any
-   * other.
-   */
-  buildInlineImageUrl?: InlineImageUrlBuilder
-  /**
-   * Builds the href used for a rewritten remote link. Pass a signer here
-   * (see `createTargetSigner`) so redirect URLs are bound to this message,
-   * this exact destination and the displayed link text, and have the
-   * redirect endpoint reject anything unsigned. Defaults to the unsigned URL
-   * shape, which is only safe for callers that inspect output without
-   * serving it.
-   */
-  buildRedirectLinkUrl?: RedirectLinkUrlBuilder
-}
-
-export interface SanitizedInboundHtml {
+export interface RenderedBody {
+  /** The sanitized body fragment, to serve inside your own frame document. */
   html: string
   /** True when the original body referenced at least one remote image. */
   hasRemoteImages: boolean
@@ -179,23 +131,18 @@ export const ALLOWED_ATTR = [
  *    content are far harder to filter than inline style="" declarations,
  *    and styling email bodies via inline styles is what senders already do
  *    for client compatibility.
- * 2. A rewrite pass over the sanitized DOM: remote images are disabled (or
- *    routed through the image proxy when the reader opted in), every
- *    http(s) link is routed through the redirect confirmation, and inline
+ * 2. A rewrite pass over the sanitized DOM: every image and link that could
+ *    reach the network becomes a mediated URL or goes inert, and inline
  *    styles are filtered down to a presentational property allowlist so
  *    sender CSS cannot paint pixels from a URL.
  * 3. The iframe sandbox and the strict CSP served with the rendered
- *    document (see url-policy.ts) backstop anything that slips through.
+ *    document (see frame-headers.ts) backstop anything that slips through.
  */
-export async function sanitizeInboundHtml({
-  html,
-  messageId,
-  remoteImages = "blocked",
-  buildRemoteImageUrl = (url) => buildImgProxyUrl({ url, messageId }),
-  buildInlineImageUrl = () => null,
-  buildRedirectLinkUrl = ({ url, displayedText }) =>
-    buildRedirectUrl({ to: url, messageId, displayedText }),
-}: SanitizeInboundHtmlInput): Promise<SanitizedInboundHtml> {
+export async function sanitizeBody(
+  html: string,
+  minter: MediatedUrlMinter | null,
+  { remoteImages }: { remoteImages: boolean }
+): Promise<RenderedBody> {
   const boundedHtml = extractDocumentBody(
     html.slice(0, MAX_SANITIZED_HTML_CHARS)
   )
@@ -236,12 +183,8 @@ export async function sanitizeInboundHtml({
   const { document } = parseSanitizerHtml(
     `<!DOCTYPE html><html><head></head><body>${sanitized}</body></html>`
   )
-
-  const hasRemoteImages = await rewriteMediatedUrls(document, {
+  const hasRemoteImages = await rewriteMediatedUrls(document, minter, {
     remoteImages,
-    buildRemoteImageUrl,
-    buildInlineImageUrl,
-    buildRedirectLinkUrl,
   })
   filterInlineStyles(document)
 

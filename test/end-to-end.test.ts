@@ -1,28 +1,14 @@
 import { describe, expect, it } from "vitest"
 
-import { evaluateRedirectTarget, verifyTargetSignature } from "../src/index.js"
-import { renderChecked, SECRET } from "./parser-differential.js"
-
-/** What a redirect endpoint does with a click on a rewritten link. */
-async function click(href: string) {
-  const params = new URL(href.replaceAll("&amp;", "&"), "https://app.example")
-    .searchParams
-  const to = params.get("to") ?? ""
-  const displayedText = params.get("text")
-  const valid = await verifyTargetSignature({
-    purpose: "redirect",
-    messageId: params.get("messageId") ?? "",
-    target: to,
-    context: displayedText ?? "",
-    secret: SECRET,
-    signature: params.get("sig"),
-  })
-
-  return valid ? evaluateRedirectTarget(to) : ("forged" as const)
-}
+import {
+  attributeValues,
+  openLinks,
+  safeEmail,
+  sanitize,
+} from "./test-support.js"
 
 function firstHref(html: string): string {
-  const href = /href="([^"]+)"/.exec(html)?.[1]
+  const href = attributeValues(html, "href")[0]
 
   if (!href) {
     throw new Error("no link in rendered html")
@@ -31,13 +17,13 @@ function firstHref(html: string): string {
   return href
 }
 
-describe("sanitize, sign, click", () => {
+describe("render, mint, click", () => {
   it("confirms an honest link", async () => {
-    const { html } = await renderChecked(
+    const { html } = await sanitize(
       '<a href="https://example.com/docs">example.com/docs</a>'
     )
 
-    expect(await click(firstHref(html))).toMatchObject({ kind: "confirm" })
+    expect(await openLinks(html)).toMatchObject([{ kind: "confirm" }])
   })
 
   it("confirms links whose visible label hides the real host", async () => {
@@ -53,40 +39,31 @@ describe("sanitize, sign, click", () => {
         'mybank<span style="font-size:0"> </span>.com',
       ],
     ]) {
-      const { html } = await renderChecked(`<a href="${href}">${label}</a>`)
-      const decision = await click(firstHref(html))
+      const { html } = await sanitize(`<a href="${href}">${label}</a>`)
 
-      expect(decision).toMatchObject({ kind: "confirm" })
-      expect(
-        decision !== "forged" && decision.kind === "confirm"
-          ? decision.destination.href
-          : null
-      ).toBe(href)
+      expect(await openLinks(html)).toMatchObject([
+        { kind: "confirm", destination: new URL(href ?? "") },
+      ])
     }
   })
 
-  it("detects a label swapped after signing", async () => {
-    const { html } = await renderChecked(
+  it("refuses a link whose token was cut or spliced", async () => {
+    const { html } = await sanitize(
       '<a href="https://evil.example/login">https://mybank.com/login</a>'
     )
-    // The confirmation page shows the label, so it is bound into the
-    // signature: stripping or swapping it breaks the link.
-    const tampered = firstHref(html).replace(/&(?:amp;)?text=[^&]*/, "")
-
-    expect(tampered).not.toBe(firstHref(html))
-    expect(await click(tampered)).toBe("forged")
-  })
-
-  it("refuses a destination swapped after signing", async () => {
-    const { html } = await renderChecked(
+    const { html: other } = await sanitize(
       '<a href="https://example.com/docs">example.com/docs</a>'
     )
-    const tampered = firstHref(html).replace(
-      encodeURIComponent("https://example.com/docs"),
-      encodeURIComponent("https://evil.example/docs")
-    )
+    const [payload, mac] = firstHref(html).split(".")
+    const [otherPayload] = firstHref(other).split(".")
 
-    expect(tampered).not.toBe(firstHref(html))
-    expect(await click(tampered)).toBe("forged")
+    // The confirmation shows the link text, so it travels inside the MAC:
+    // no part of a token can be dropped or carried over from another.
+    for (const forged of [payload ?? "", `${otherPayload}.${mac}`]) {
+      expect(await safeEmail.openLink(forged)).toEqual({
+        kind: "refused",
+        reason: "invalid-token",
+      })
+    }
   })
 })

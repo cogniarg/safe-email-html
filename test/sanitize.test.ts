@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
 
-import { MAX_SANITIZED_HTML_CHARS } from "../src/index.js"
+import { MAX_SANITIZED_HTML_CHARS } from "../src/sanitize.js"
 import { transactionalEmailHtml } from "./fixtures/transactional-email.js"
-import { sanitize } from "./test-support.js"
+import { openLinks, sanitize } from "./test-support.js"
 
-describe("sanitizeInboundHtml", async () => {
+describe("render", async () => {
   it("strips script tags and inline event handlers", async () => {
     const { html } = await sanitize(
       '<p onmouseover="alert(2)">hi</p><script>alert(1)</script>' +
@@ -73,9 +73,13 @@ describe("sanitizeInboundHtml", async () => {
     expect(html).toContain("background-color: #ffffff")
     // The hidden preheader stays hidden.
     expect(html).toMatch(/style="display: none;[^"]*visibility: hidden"/)
-    // Links go through the interstitial.
-    expect(html).toContain(
-      "/api/redirect?to=https%3A%2F%2Faccounts.example.com%2Fsessions%2Frevoke"
+    // Links go through the link confirmation.
+    const destinations = (await openLinks(html)).map((decision) =>
+      decision.kind === "confirm" ? decision.destination.href : decision
+    )
+
+    expect(destinations).toContain(
+      "https://accounts.example.com/sessions/revoke?ticket=redacted"
     )
     expect(html).not.toContain("<style")
     expect(html).not.toContain("mso")
@@ -129,8 +133,8 @@ describe("sanitizeInboundHtml", async () => {
     expect(html).not.toContain("<base")
     expect(html).not.toContain("javascript:")
     expect(html).not.toContain("@import")
-    // The only exfil.example occurrences left are inert: the disabled image
-    // URL in data-original-src and the encoded redirect destination.
+    // The only exfil.example occurrence left is inert: the disabled image
+    // URL in data-original-src. Links carry their destination in a token.
     expect(html).not.toMatch(/(?<!data-original-)src="https:\/\/exfil\.example/)
     expect(html).not.toMatch(/href="https:\/\/exfil\.example/)
     expect(html).toContain("legitimate content")
