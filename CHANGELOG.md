@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased (0.3.0)
+
+This release replaces the whole interface (ADR-0001). Callers hold one
+configured instance, and every mediated URL carries one opaque token, so no
+caller signs, verifies or builds URLs any more.
+
+- **`createSafeEmail(config)`** returns an instance with `render`,
+  `openLink`, `openImage`, `hasRemoteImages` and `frameHeaders`. The
+  config takes `secret` (required), `paths`, `images.grantWindowSeconds`,
+  `images.blockedDomains` and `cspReportUri`.
+- **`render({ html, messageId, reader, remoteImages? })`** replaces
+  `sanitizeInboundHtml`. It returns the body fragment, as before, and mints
+  every link, remote image and `cid:` image as `<path>?t=<token>`.
+  `remoteImages` is now a boolean.
+- **`openLink(url)`** and **`openImage(url, { now? })`** take the request
+  URL and return a decision. They replace `verifyTargetSignature`,
+  `evaluateRedirectTarget` and the per-caller context rules. Image tokens
+  carry the reader and an expiry rounded to a window, so callers no longer
+  build image grants, and `openImage` refuses hosts in
+  `images.blockedDomains`.
+- **`cid:` images are always minted** to `paths.inlineImage`. The
+  `buildInlineImageUrl` hook, and its `null` for "leave blank", are gone;
+  your route answers 404 for a Content-ID the message lacks.
+- **Removed:** `sanitizeInboundHtml`, `createTargetSigner`, `signTarget`,
+  `verifyTargetSignature`, `buildRedirectUrl`, `buildImgProxyUrl`,
+  `boundDisplayedLinkText`, `evaluateRedirectTarget`,
+  `buildMessageFrameCsp`, `buildMessageFrameCspReportOnly`,
+  `parseDomainList`, `canonicalizeHost`, `hostMatchesDomain`,
+  `hostMatchesAnyDomain`, `isRemoteUrl`, `stripUrlControlCharacters`, the
+  `DEFAULT_*` paths and `MAX_*` limits, and their types. The unsigned default
+  URLs are gone with them. `isExecutableAttachment` is unchanged.
+- **Tokens use a new key derivation salt,** so URLs minted by 0.2.x stop
+  opening after the upgrade. Rendered bodies already open in a browser need a
+  reload.
+
 ## 0.2.3
 
 - **Images attached to the message can now render.** An `<img>` whose `src`

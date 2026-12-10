@@ -4,11 +4,13 @@ Render untrusted inbound email HTML without letting the sender run code, track
 the reader, or disguise where a link goes.
 
 ```ts
-import { sanitizeInboundHtml } from "safe-email-html"
+import { createSafeEmail } from "safe-email-html"
 
-const { html, hasRemoteImages } = await sanitizeInboundHtml({
+const safeEmail = createSafeEmail({ secret: env.SAFE_EMAIL_SECRET })
+const { html, hasRemoteImages } = await safeEmail.render({
   html: inboundBody,
   messageId: "msg_123",
+  reader: session.userId,
 })
 ```
 
@@ -29,11 +31,11 @@ which point somewhere else. This library handles all three, in layers:
   anything from a URL.
 - **Blocks remote images** by default (no tracking pixels on open), with an
   opt-in mode that routes them through your image proxy. Images attached to
-  the message (`cid:`) load from a route of yours that you sign.
-- **Confirms every link on your server.** Each link points to a signed
-  confirmation page headed by the real destination host. The signature binds
-  the link to the message, the exact destination and the link text, so none
-  of them can be swapped. The label never decides anything: hidden text and
+  the message (`cid:`) load from a route of yours.
+- **Confirms every link on your server.** Each link points to a link
+  confirmation headed by the real destination host. Every rewritten URL
+  carries one opaque token that binds it to the message, the exact
+  destination and the link text, so none of them can be swapped. The label never decides anything: hidden text and
   CSS make what the reader sees unknowable on the server.
 - **Gives you a strict CSP** for the sandboxed iframe the body renders in, so
   anything that slips past sanitizing still can't run or phone home.
@@ -51,64 +53,37 @@ npm install safe-email-html
 
 A full integration has three parts:
 
-1. **A body route** that sanitizes the message, signs every link, and serves
-   the result with the frame CSP.
-2. **A redirect route** that verifies the signature and shows a confirmation
-   page headed by the destination host.
+1. **A body route** that renders the message and serves it with
+   `frameHeaders`.
+2. **A link route** that opens the link token and shows a link confirmation
+   headed by the destination host.
 3. **A sandboxed iframe** in your UI that loads the body route.
 
 [examples/fetch-handler.ts](examples/fetch-handler.ts) is a complete, tested
 version using only the Fetch API. The core of it:
 
 ```ts
-import {
-  boundDisplayedLinkText,
-  buildMessageFrameCsp,
-  buildRedirectUrl,
-  createTargetSigner,
-  evaluateRedirectTarget,
-  sanitizeInboundHtml,
-  verifyTargetSignature,
-} from "safe-email-html"
+import { createSafeEmail } from "safe-email-html"
+
+// Cheap and synchronous: build it per request if the secret arrives with env.
+const safeEmail = createSafeEmail({ secret: env.SAFE_EMAIL_SECRET })
 
 // 1. Body route: GET /messages/:id/body
-const sign = await createTargetSigner(env.LINK_SIGNING_SECRET)
-const { html } = await sanitizeInboundHtml({
+const body = await safeEmail.render({
   html: message.html,
   messageId: message.id,
-  buildRedirectLinkUrl: async ({ url, displayedText }) => {
-    const sig = await sign({
-      purpose: "redirect",
-      messageId: message.id,
-      target: url,
-      context: boundDisplayedLinkText(displayedText),
-    })
-    return `${buildRedirectUrl({ to: url, messageId: message.id, displayedText })}&sig=${sig}`
-  },
+  reader: session.userId,
 })
 
-return new Response(`<!DOCTYPE html><meta charset="utf-8">${html}`, {
-  headers: {
-    "content-type": "text/html; charset=utf-8",
-    "content-security-policy": buildMessageFrameCsp(),
-    "x-content-type-options": "nosniff",
-  },
+return new Response(`<!DOCTYPE html><meta charset="utf-8">${body.html}`, {
+  headers: safeEmail.frameHeaders,
 })
 
-// 2. Redirect route: GET /api/redirect?to=…&messageId=…&text=…&sig=…
-const valid = await verifyTargetSignature({
-  purpose: "redirect",
-  messageId: params.get("messageId") ?? "",
-  target: params.get("to") ?? "",
-  context: params.get("text") ?? "",
-  secret: env.LINK_SIGNING_SECRET,
-  signature: params.get("sig"),
-})
-if (!valid) return new Response("Invalid link signature.", { status: 403 })
-
-const decision = evaluateRedirectTarget(params.get("to") ?? "")
-// decision.kind is "confirm" (show a page headed by decision.destination.host,
-// with a link to continue) or "refused" (400). HTML-escape what you show.
+// 2. Link route: GET /api/redirect?t=…
+const decision = await safeEmail.openLink(request.url)
+// decision.kind is "confirm" (check the reader may read decision.messageId,
+// then show a page headed by decision.destination.host with a link to
+// continue) or "refused" (403). HTML-escape what you show.
 ```
 
 ```html
@@ -119,60 +94,52 @@ const decision = evaluateRedirectTarget(params.get("to") ?? "")
 ></iframe>
 ```
 
-The frame CSP repeats these flags as a `sandbox` directive, so the body is
-sandboxed even if it is opened outside the iframe. Keep the iframe's flags as
-shown: the browser applies the stricter of the two for each flag.
+`render` returns the body fragment, so the frame document around it (title,
+base styles) is yours. The frame CSP repeats the iframe's flags as a
+`sandbox` directive, so the body is sandboxed even if it is opened outside
+the iframe. Keep the iframe's flags as shown: the browser applies the stricter
+of the two for each flag.
 
-Always check that the signed-in reader may read the message, in both routes.
-A valid signature only proves your server emitted the URL.
+Always check that the reader may read the message, in every route. A valid
+token only proves your server minted the URL.
+
+Every mediated URL is `<path>?t=<token>`. The defaults are `/api/redirect`
+for links, `/api/img-proxy` for remote images and `/api/inline-image` for
+attached images; change them with `paths` in the config.
 
 ### Remote images
 
 Images are blocked by default. The original URL is kept in
 `data-original-src`, and `hasRemoteImages` tells you whether to offer a
-"load images" button. To load them, pass `remoteImages: "proxied"` and a
-`buildRemoteImageUrl` that signs with `purpose: "img-proxy"`. At most 20
-distinct images are signed per render.
+"load images" button; `safeEmail.hasRemoteImages(html)` answers that without
+rendering for a reader. To load them, pass `remoteImages: true` to `render`.
+At most 20 distinct images are minted per render.
 
 The sandboxed frame has an opaque origin, so its image requests carry no
-`SameSite=Lax` session cookie. Bind the reader and an expiry into the
-signature's `context` and authorize the proxy from that, not from the
-session. The proxy must also follow redirects manually, refuse private
+`SameSite=Lax` session cookie. Each minted image URL is therefore an image grant
+for the `reader` you rendered for, and expires between one and two
+`images.grantWindowSeconds` (default 15 minutes) after the render. Your
+image route calls `openImage(request.url)`: a `remote` decision names the
+reader and the target, and you check that this reader may read the message
+before fetching. Hosts in `images.blockedDomains` come back `refused`.
+
+The fetch itself is yours: follow redirects manually, refuse private
 addresses, serve only PNG, JPEG, GIF and WebP identified by their bytes, and
 put a deadline on the fetch. [The threat model](docs/threat-model.md) has the
-full list. The default path is `/api/img-proxy`, and
-`buildImgProxyUrl({ url, messageId, path })` builds it.
+full list.
 
 ### Images attached to the message
 
 A message can carry its own images and reference them as
-`<img src="cid:<Content-ID>">`. Only your app knows which stored attachment a
-Content-ID names, so they stay blank until you pass `buildInlineImageUrl`:
-
-```ts
-buildInlineImageUrl: async (contentId) => {
-  const params = new URLSearchParams({ messageId, cid: contentId, readerId, exp })
-  const signature = await sign({
-    purpose: "inline-image",
-    messageId,
-    target: contentId,
-    context: `${exp}:${readerId}`,
-  })
-
-  return `/api/inline-image?${params}&sig=${signature}`
-}
-```
-
-The hook receives the Content-ID percent-decoded and without angle brackets,
-and returns a URL, or `null` to leave the image blank. At most 50 distinct
-Content-IDs are resolved per render. These images load even while remote
+`<img src="cid:<Content-ID>">`. `render` mints each one for the reader, at
+most 50 distinct Content-IDs per render. These images load even while remote
 images are blocked, because serving them makes no request to the sender.
 
-Your route is authorized like the image proxy: verify the signature and the
-expiry, then check that this reader may read the message. The Content-ID and
-the bytes are still the sender's, so look the attachment up within that one
-message, serve only PNG, JPEG, GIF and WebP identified by their bytes, and
-send `X-Content-Type-Options: nosniff`. The URL must be same-origin with the
+The same `openImage` call returns an `inline` decision with the Content-ID,
+percent-decoded and without angle brackets. Check that the reader may read
+the message, then look the attachment up within that one message, serve only
+PNG, JPEG, GIF and WebP identified by their bytes, and send
+`X-Content-Type-Options: nosniff`. The route must be same-origin with the
 body route, or the frame CSP's `img-src 'self'` blocks it.
 
 ### Attachments
@@ -186,15 +153,13 @@ extension, because senders often label executables as
 
 | Export | Purpose |
 |---|---|
-| `sanitizeInboundHtml(input)` | Sanitize and rewrite a body. Returns `{ html, hasRemoteImages }`. |
-| `createTargetSigner(secret)` | Derive the key once and return a signing function. |
-| `signTarget(input)` / `verifyTargetSignature(input)` | One-off signing and constant-time verification. |
-| `evaluateRedirectTarget(to)` | `confirm` (with the parsed destination) or `refused` for a clicked link. |
-| `boundDisplayedLinkText(text)` | The exact link text to bind into a redirect signature. |
-| `buildRedirectUrl` / `buildImgProxyUrl` | Build confirmation-page and proxy URLs. Paths are configurable. |
-| `buildMessageFrameCsp()` / `buildMessageFrameCspReportOnly(uri?)` | CSP for the frame document. |
+| `createSafeEmail(config)` | Build an instance from `{ secret, paths?, images?, cspReportUri? }`. |
+| `safeEmail.render(input)` | Sanitize a body and mint its links and images for a reader. Returns `{ html, hasRemoteImages }`. |
+| `safeEmail.openLink(url)` | `confirm` with the message, destination and link text, or `refused`. |
+| `safeEmail.openImage(url, { now? })` | `remote` or `inline` with the message and reader, or `refused`. |
+| `safeEmail.hasRemoteImages(html)` | Whether a body references remote images, without minting anything. |
+| `safeEmail.frameHeaders` | CSP, report-only CSP when `cspReportUri` is set, and the other headers for the frame document. |
 | `isExecutableAttachment(input)` | Whether an attachment needs a download confirmation. |
-| `parseDomainList`, `hostMatchesDomain`, `hostMatchesAnyDomain`, `canonicalizeHost`, `isRemoteUrl`, `stripUrlControlCharacters` | The URL helpers the policy is built from. |
 
 Every export has TSDoc comments with the reasoning behind its rules.
 
