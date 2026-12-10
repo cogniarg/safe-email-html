@@ -61,14 +61,21 @@ export function parseDomainList(
 
   return new Set(
     entries
-      .map((domain) =>
-        domain
-          .trim()
-          .toLowerCase()
-          .replace(/^\*?\.?/, "")
-      )
+      .map((domain) => canonicalDomain(domain.trim().replace(/^\*?\.?/, "")))
       .filter((domain) => domain.length > 0)
   )
+}
+
+// The form `URL.hostname` gives a host, so a listed domain matches the URLs it
+// names: lowercase, IDNA (punycode) and without trailing dots.
+function canonicalDomain(domain: string): string {
+  let host = domain.toLowerCase()
+  try {
+    host = new URL(`http://${domain}`).hostname
+  } catch {
+    // Not a valid host: keep it lowercased; it can match nothing anyway.
+  }
+  return host.replace(/\.+$/, "")
 }
 
 /**

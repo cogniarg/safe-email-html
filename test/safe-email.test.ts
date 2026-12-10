@@ -36,6 +36,27 @@ describe("createSafeEmail", () => {
     expect(() => createSafeEmail({ secret: "" })).toThrow(TypeError)
   })
 
+  it.each([0, -60, Number.NaN, Number.POSITIVE_INFINITY])(
+    "refuses a grant window of %s seconds",
+    (grantWindowSeconds) => {
+      expect(() =>
+        createSafeEmail({ secret: SECRET, images: { grantWindowSeconds } })
+      ).toThrow(TypeError)
+    }
+  )
+
+  it("keeps the default path for a path given as undefined", async () => {
+    const { html } = await createSafeEmail({
+      secret: SECRET,
+      paths: { link: undefined },
+    }).render({
+      html: '<a href="https://example.com/">x</a>',
+      messageId: MESSAGE_ID,
+      reader: READER,
+    })
+    expect(html).toContain('href="/api/redirect?t=')
+  })
+
   it("mints identical URLs for repeat renders within a grant window", async () => {
     const source = `${LINK}${IMAGE}`
 
@@ -184,6 +205,10 @@ describe("openImage", () => {
   it.each([
     ["a comma-separated list", " Example.COM , *.cdn.example ,, .bank.io "],
     ["entries", ["example.com", "cdn.example"]],
+    [
+      "entries with a trailing dot or in Unicode",
+      ["cdn.example.", "bücher.de"],
+    ],
   ])("refuses blocked hosts given as %s", async (_, blockedDomains) => {
     const blocking = createSafeEmail({
       secret: SECRET,

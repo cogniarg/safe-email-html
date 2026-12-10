@@ -114,9 +114,19 @@ export class SafeEmail {
     }
 
     this.#tokens = createTokenCodec(config.secret)
-    this.#paths = { ...DEFAULT_PATHS, ...config.paths }
-    this.#grantWindowMs =
-      (config.images?.grantWindowSeconds ?? DEFAULT_GRANT_WINDOW_SECONDS) * 1000
+    this.#paths = {
+      link: config.paths?.link ?? DEFAULT_PATHS.link,
+      image: config.paths?.image ?? DEFAULT_PATHS.image,
+      inlineImage: config.paths?.inlineImage ?? DEFAULT_PATHS.inlineImage,
+    }
+    const grantWindowSeconds =
+      config.images?.grantWindowSeconds ?? DEFAULT_GRANT_WINDOW_SECONDS
+    if (!(Number.isFinite(grantWindowSeconds) && grantWindowSeconds > 0)) {
+      throw new TypeError(
+        "createSafeEmail needs a positive, finite images.grantWindowSeconds."
+      )
+    }
+    this.#grantWindowMs = grantWindowSeconds * 1000
     this.#blockedDomains = parseDomainList(config.images?.blockedDomains)
     this.frameHeaders = Object.freeze(
       frameHeaders({ cspReportUri: config.cspReportUri })
