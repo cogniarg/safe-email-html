@@ -12,3 +12,15 @@ From 0.3.0 the public interface is one synchronous `createSafeEmail(config)` tha
 
 - An image proxy the app doesn't control (imgproxy, Camo) plugs in through `config.images.proxy`. It enforces only what its own signature covers, so the image grant's reader and expiry may not be enforced.
 - `secret` can widen to `string | string[]` for key rotation without breaking callers.
+
+## Amendment, December 2026
+
+Implementing the instance against cogniarg/email's integration changed four details of #13's resolution:
+
+- `render` returns the body fragment, not a complete document. Callers keep their own frame document (title, base styles), and the frame's safety does not depend on it: the CSP travels in `frameHeaders`.
+- `cid:` images get their own token kind and route (`paths.inlineImage`), and `openImage` returns an `inline` decision for them.
+- The image host blocklist moved into `config.images.blockedDomains`, and `openImage` refuses those hosts, instead of each caller's proxy copying the host rules.
+- `hasRemoteImages(html)` is a method, so a caller can learn whether to offer "load images" without rendering for a reader.
+
+The third-party image proxy option (`config.images.proxy`) is not built: no caller uses one, and a seam with one adapter is hypothetical. It can be added without breaking callers.
+

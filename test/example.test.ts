@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
 
 const handle = createHandler({
   secret: "test-secret-with-enough-entropy",
+  readerOf: () => "reader_1",
   loadMessageHtml: async (id) => messages[id] ?? null,
 })
 
@@ -37,7 +38,7 @@ describe("examples/fetch-handler", () => {
       "sandbox allow-popups allow-popups-to-escape-sandbox"
     )
     expect(html).not.toContain("onclick")
-    expect(html).toContain("/api/redirect?to=")
+    expect(html).toContain("/api/redirect?t=")
   })
 
   it("confirms every link, headed by the real host", async () => {
@@ -57,7 +58,7 @@ describe("examples/fetch-handler", () => {
     expect(page).toContain("<bdi>&lt;img src=x&gt;</bdi>")
   })
 
-  it("rejects forged redirect links", async () => {
+  it("rejects forged links", async () => {
     const response = await handle(
       new Request(
         "https://app.example/api/redirect?to=https%3A%2F%2Fevil.example&messageId=honest&sig=00"

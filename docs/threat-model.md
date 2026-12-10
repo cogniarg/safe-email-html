@@ -15,9 +15,9 @@ pieces to build them.
 
 | Layer | What it does | Provided by |
 |---|---|---|
-| 1. Sanitize | Allowlist DOM filtering, then rewriting of every image, link and inline style | `sanitizeInboundHtml` |
-| 2. Mediate | Signed link confirmation page and image proxy, so no remote request leaves without passing your server | `createTargetSigner`, `verifyTargetSignature`, `evaluateRedirectTarget` + your endpoints |
-| 3. Contain | Sandboxed iframe plus a strict CSP on the rendered document | `buildMessageFrameCsp` + your frame |
+| 1. Sanitize | Allowlist DOM filtering, then rewriting of every image, link and inline style | `safeEmail.render` |
+| 2. Mediate | Link confirmation and image proxy behind opaque tokens, so no remote request leaves without passing your server | `safeEmail.openLink`, `safeEmail.openImage` + your endpoints |
+| 3. Contain | Sandboxed iframe plus a strict CSP on the rendered document | `safeEmail.frameHeaders` + your frame |
 
 ## Layer 1: sanitize
 
@@ -76,31 +76,31 @@ links are removed, because they would re-enter your body route with
 attacker-chosen query parameters. Only `mailto:` and `tel:` navigate directly.
 Every link gets `target="_blank" rel="noopener noreferrer"`.
 
-**Work is bounded.** Input is capped at `MAX_SANITIZED_HTML_CHARS` (1M
-characters). At most `MAX_REWRITTEN_REMOTE_LINKS` (512) links are signed per
-render, and the rest stay visible but inert, so one message can't turn a
-render into unbounded crypto work. When images are on, at most
-`MAX_PROXIED_REMOTE_IMAGES` (20) distinct images are signed; repeats reuse
-their URL and the rest stay blank, which also bounds the upstream fetches one
-open can make your proxy do. At most `MAX_INLINE_IMAGES` (50) distinct
-attached images are resolved, in either mode.
+**Work is bounded.** Input is capped at 1M characters. At most 512 links
+are minted per render, and the rest stay visible but inert, so one message
+can't turn a render into unbounded crypto work. When images are on, at most
+20 distinct images are minted; repeats reuse their URL and the rest stay
+blank, which also bounds the upstream fetches one open can make your proxy
+do. At most 50 distinct attached images are minted, in either mode.
 
 ## Layer 2: mediate
 
-**Signatures bind each URL to one message and one exact target.** The
-signer HMACs a length-prefixed tuple of version, purpose, message ID, target
-and context. Your endpoints refuse anything unsigned, so they can't be used as
-an open redirector or an authenticated fetcher with a caller-chosen URL.
-Length-prefixing keeps field boundaries unambiguous: `("ab", "c")` and
-`("a", "bc")` sign differently.
+**Each mediated URL carries one opaque token.** The token is a JSON payload
+(kind, message ID, target, and the link text or the reader and expiry) plus
+an HMAC-SHA256 over it, keyed through HKDF from your secret. `openLink` and
+`openImage` take the whole request URL and return the claims only when the
+MAC holds and the kind matches, so your endpoints can't be used as an open
+redirector or an authenticated fetcher with a caller-chosen URL, and no route
+can check one field and act on another. The payload is signed, not
+encrypted: it holds nothing the reader can't already see.
 
-**The displayed link text is bound into the redirect signature.** The
-confirmation page shows it, so stripping or swapping the `text` parameter
-invalidates the link. It is capped at 200 characters.
+**The link text travels inside the link token.** The link confirmation shows
+it, so it can't be stripped or swapped. It is capped at 200 characters.
 
-**`evaluateRedirectTarget(to)` decides what a click does:**
+**`openLink` decides what a click does:**
 
-- `refused`: unparsable URLs and anything that isn't `http(s)`.
+- `refused`: a token this instance didn't mint, or a destination that
+  doesn't parse or isn't `http(s)`.
 - `confirm`: everything else. Show a page headed by
   `decision.destination.host` and let the reader continue or go back.
 
@@ -120,18 +120,18 @@ The URL parser lowercases and IDNA-encodes the host, so a Cyrillic
 opaque origin, so the browser treats its image requests as cross-site and
 withholds a `SameSite=Lax` session cookie. A proxy that authorizes by session
 returns 401 for every image. Don't fix it with `SameSite=None` or
-`allow-same-origin`, which weaken your whole app. Bind the reader and an
-expiry into the image signature's `context` instead, for example
-`` `${expiry}:${readerId}` ``, send `exp` and the reader id as query
-parameters, and have the proxy verify the signature, reject expired grants,
-then check that this reader may read the message. Rounding the expiry to a
-window (say 15 minutes) keeps a message's image URLs stable, and cacheable,
-within it. A leaked URL loads that one image as that reader until it lapses.
+`allow-same-origin`, which weaken your whole app. Each minted image URL is an
+image grant instead: it names the reader `render` was called for and an
+expiry, `openImage` refuses it once expired, and your route then checks that
+this reader may read the message. The expiry is rounded to a window
+(`images.grantWindowSeconds`, 15 minutes by default), which keeps a
+message's image URLs stable, and cacheable, within it. A leaked URL loads
+that one image as that reader until it lapses.
 
 ## Layer 3: contain
 
-`buildMessageFrameCsp()` returns the policy for the document you serve inside
-the iframe:
+`safeEmail.frameHeaders` carries the policy for the document you serve
+inside the iframe:
 
 ```
 default-src 'none'; img-src 'self'; style-src 'unsafe-inline';
@@ -168,7 +168,7 @@ Some other markup works without any link:
 - If the body route is opened as a top-level page, the CSP's `sandbox`
   directive still gives it an opaque origin and the same flags as the frame.
   Browsers ignore that directive in a `Content-Security-Policy-Report-Only`
-  header, so `buildMessageFrameCspReportOnly()` leaves it out; serve the
+  header, so the report-only policy leaves it out; serve the
   enforced policy as well.
 
 [What the message frame's sandbox and CSP contain](research/frame-sandbox-csp.md#gaps-in-layer-3)
@@ -176,17 +176,17 @@ lists all eight gaps, with spec and browser-source citations.
 
 ## What your app still has to do
 
-The library is pure functions, and it can't enforce what happens around them:
+The library makes no requests and keeps no state, and it can't enforce what
+happens around it:
 
 - **Serve the sanitized HTML only inside the sandboxed iframe, with the CSP
   header.** Don't inject it into your app's DOM.
-- **Sign every rewritten URL** with `createTargetSigner`, and **verify it** in
-  the endpoints with `verifyTargetSignature` before doing anything else. The
-  default URL builders emit unsigned URLs, which are only safe for tests.
-- **Authorize the reader** in every endpoint. A valid signature proves the
-  library emitted the URL, not that this user may read this message. For the
-  image proxy, authorize from the signed grant described in Layer 2, since
-  the frame's requests carry no session cookie.
+- **Open every token first.** Each endpoint calls `openLink` or
+  `openImage` before doing anything else, and acts only on the decision.
+- **Authorize the reader** in every endpoint. A valid token proves the
+  library minted the URL, not that this user may read this message. For the
+  image routes, authorize the reader the image grant names, since the
+  frame's requests carry no session cookie.
 - **Confirm every link** on your redirect page, headed by the destination's
   host, and HTML-escape everything you put on it.
 - **Harden the image proxy:**
@@ -200,16 +200,16 @@ The library is pure functions, and it can't enforce what happens around them:
     hop and the body read, and cancel every upstream body you discard.
   - Respond with `X-Content-Type-Options: nosniff` and
     `Content-Security-Policy: default-src 'none'`.
-- **Harden the attached-image route** (the one `buildInlineImageUrl` points
-  at): authorize from the signed grant like the proxy, find the attachment by
-  Content-ID within the signed message only, and serve it under the same
+- **Harden the attached-image route** (`paths.inlineImage`): authorize from
+  the image grant like the proxy, find the attachment by Content-ID within
+  the message the token names only, and serve it under the same
   format and header rules as the proxy. A sender can label any file with a
   Content-ID, so the stored `Content-Type` proves nothing.
 - **Serve attachments** with `Content-Disposition: attachment` and
   `nosniff`, and use `isExecutableAttachment` to require confirmation for
   executables (it checks both the MIME type and the extension, since senders
   mislabel executables as `application/octet-stream`).
-- **Keep the secret secret.** Anyone who has it can sign arbitrary targets.
+- **Keep the secret secret.** Anyone who has it can mint arbitrary tokens.
 
 ## Known limitations
 

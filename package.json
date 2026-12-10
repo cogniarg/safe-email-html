@@ -43,9 +43,12 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
-    "check:structure": "node scripts/structure/check-line-limit.mjs && knip --no-progress",
+    "check:structure": "pnpm run check:line-limit && pnpm run check:unused",
+    "check:line-limit": "node scripts/structure/check-line-limit.mjs",
+    "check:unused": "knip --no-progress",
     "format": "biome check --write .",
     "test": "vitest run",
+    "test:workerd": "node test/workerd-smoke.mjs",
     "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run check:structure && pnpm run test && pnpm run build"
   },
   "dependencies": {

@@ -57,6 +57,9 @@ project will follow, use `grill-architecture`.
 ### Structure checks
 
 `pnpm run check:structure` runs knip (unused files, exports and dependencies)
-and a 500-line limit on source files outside `test/`. CI runs it on every
-pull request. `scripts/structure/long-file-allowlist.txt` names the files over
-the limit today. Split a long file rather than add it to the list.
+and a 500-line limit on every source file, tests included. CI runs it as its
+own job.
+
+Fix what the checks report. When a line truly needs an exception, suppress it
+inline at that line with its reason; config only selects rules and names
+generated, vendored and build files.
