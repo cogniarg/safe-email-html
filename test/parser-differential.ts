@@ -15,26 +15,12 @@ import {
   serialize,
 } from "parse5"
 
-import {
-  boundDisplayedLinkText,
-  buildImgProxyUrl,
-  buildRedirectUrl,
-  createTargetSigner,
-  DEFAULT_IMG_PROXY_PATH,
-  DEFAULT_REDIRECT_PATH,
-  type RemoteImageMode,
-  sanitizeInboundHtml,
-} from "../src/index.js"
-import {
-  ALLOWED_ATTR,
-  ALLOWED_STYLE_PROPERTIES,
-  ALLOWED_TAGS,
-} from "../src/sanitize.js"
+import type { SafeEmail } from "../src/index.js"
+import { ALLOWED_STYLE_PROPERTIES } from "../src/inline-styles.js"
+import { ALLOWED_ATTR, ALLOWED_TAGS } from "../src/sanitize.js"
 
 type Node = DefaultTreeAdapterTypes.Node
 type Element = DefaultTreeAdapterTypes.Element
-
-export const SECRET = "test-secret-with-enough-entropy"
 
 /** Where an integrator serves the frame document; relative URLs resolve here. */
 const FRAME_URL = new URL("https://app.example/messages/msg/body")
@@ -52,58 +38,37 @@ const REWRITE_ATTRIBUTES = new Map<string, (value: string) => boolean>([
 /** The frame is sandboxed without scripts, so `<noscript>` parses as markup. */
 const FRAME_PARSE = { scriptingEnabled: false }
 
-/** The schemes the sanitizer lets navigate without the redirect. */
+/** The schemes the sanitizer lets navigate without the link confirmation. */
 const DIRECT_LINK_PROTOCOLS = new Set(["mailto:", "tel:"])
 
+/** The default route of each mediated URL kind. */
+const LINK_PATH = "/api/redirect"
+const IMAGE_PATH = "/api/img-proxy"
+const INLINE_IMAGE_PATH = "/api/inline-image"
+
 /**
- * Renders a body the way the README recommends, every link and image
- * signed, through the package entry point, and checks the output.
+ * Renders a body through an instance with the default paths, every link and
+ * image minted, and checks the output.
  */
 export async function renderChecked(
+  safeEmail: SafeEmail,
   html: string,
-  {
-    messageId = "msg_42",
-    remoteImages = "blocked",
-  }: { messageId?: string; remoteImages?: RemoteImageMode } = {}
+  input: { messageId: string; reader: string; remoteImages: boolean }
 ) {
-  const sign = await createTargetSigner(SECRET)
-  const result = await sanitizeInboundHtml({
-    html,
-    messageId,
-    remoteImages,
-    buildRemoteImageUrl: async (url) => {
-      const signature = await sign({
-        purpose: "img-proxy",
-        messageId,
-        target: url,
-      })
+  const result = await safeEmail.render({ html, ...input })
 
-      return `${buildImgProxyUrl({ url, messageId })}&sig=${signature}`
-    },
-    buildRedirectLinkUrl: async ({ url, displayedText }) => {
-      const signature = await sign({
-        purpose: "redirect",
-        messageId,
-        target: url,
-        context: boundDisplayedLinkText(displayedText),
-      })
-
-      return `${buildRedirectUrl({ to: url, messageId, displayedText })}&sig=${signature}`
-    },
-  })
-
-  checkSanitizedHtml(result.html, remoteImages)
+  checkSanitizedHtml(result.html, input.remoteImages)
 
   return result
 }
 
 /**
- * Throws unless `sanitized` (a `sanitizeInboundHtml` output) keeps every
+ * Throws unless `sanitized` (a `render` output) keeps every
  * allowlist invariant under a spec parse, and parses to the same tree again.
  */
 export function checkSanitizedHtml(
   sanitized: string,
-  remoteImages: RemoteImageMode
+  remoteImages: boolean
 ): void {
   // The example body route serves `<!DOCTYPE html><meta charset>` + output;
   // the charset declaration does not change how a string parses.
@@ -129,10 +94,7 @@ export function checkSanitizedHtml(
   }
 }
 
-function nodeViolations(
-  node: Node,
-  remoteImages: RemoteImageMode
-): Array<string> {
+function nodeViolations(node: Node, remoteImages: boolean): Array<string> {
   if (!("tagName" in node)) {
     return node.nodeName === "#text" || node.nodeName === "#documentType"
       ? []
@@ -169,7 +131,7 @@ function attributeViolations(
   { tagName: tag }: Element,
   name: string,
   value: string,
-  remoteImages: RemoteImageMode
+  remoteImages: boolean
 ): Array<string> {
   const isExpectedRewrite = REWRITE_ATTRIBUTES.get(`${tag} ${name}`)
 
@@ -187,12 +149,14 @@ function attributeViolations(
     return [`<${tag} ${name}> is not allowlisted`]
   }
 
-  if (name === "href" && !isSignedRedirectOrDirectLink(value)) {
-    return [`<${tag} href="${value}"> is not a signed redirect`]
+  if (name === "href" && !isMintedOrDirectLink(value)) {
+    return [`<${tag} href="${value}"> is not a minted link`]
   }
 
   if (name === "src" && !isAllowedImageSource(value, remoteImages)) {
-    return [`<${tag} src="${value}"> is not allowed for ${remoteImages} images`]
+    return [
+      `<${tag} src="${value}"> is not allowed when remote images are ${remoteImages ? "on" : "off"}`,
+    ]
   }
 
   if (name === "style") {
@@ -217,32 +181,31 @@ function attributeViolations(
   return []
 }
 
-function isSignedRedirectOrDirectLink(href: string): boolean {
+function isMintedOrDirectLink(href: string): boolean {
   const url = resolveInFrame(href)
 
   return (
     (url !== null && DIRECT_LINK_PROTOCOLS.has(url.protocol)) ||
-    isSignedRoute(url, DEFAULT_REDIRECT_PATH)
+    isMintedRoute(url, LINK_PATH)
   )
 }
 
-function isAllowedImageSource(
-  src: string,
-  remoteImages: RemoteImageMode
-): boolean {
+function isAllowedImageSource(src: string, remoteImages: boolean): boolean {
+  const url = resolveInFrame(src)
+
   return (
     src === "about:blank" ||
-    (remoteImages === "proxied" &&
-      isSignedRoute(resolveInFrame(src), DEFAULT_IMG_PROXY_PATH))
+    isMintedRoute(url, INLINE_IMAGE_PATH) ||
+    (remoteImages && isMintedRoute(url, IMAGE_PATH))
   )
 }
 
-function isSignedRoute(url: URL | null, path: string): boolean {
+function isMintedRoute(url: URL | null, path: string): boolean {
   return (
     url !== null &&
     url.origin === FRAME_URL.origin &&
     url.pathname === path &&
-    Boolean(url.searchParams.get("sig"))
+    Boolean(url.searchParams.get("t"))
   )
 }
 

@@ -3,87 +3,48 @@
  * Cloudflare Workers, Bun, Deno and Node.js 22+ (behind any router).
  *
  *   GET /messages/:id/body   the sanitized body, served into a sandboxed iframe
- *   GET /api/redirect        the signed link confirmation page
+ *   GET /api/redirect        the link confirmation for a minted link
  *
- * Authorization and message storage are yours: `loadMessageHtml` stands in
- * for them. Check that the signed-in reader may read the message in BOTH
- * routes; a valid signature only proves this code emitted the URL.
+ * Authorization and message storage are yours: `readerOf` and
+ * `loadMessageHtml` stand in for them. Check that the reader may read the
+ * message in BOTH routes; a valid token only proves this code minted the URL.
  */
-import {
-  boundDisplayedLinkText,
-  buildMessageFrameCsp,
-  buildRedirectUrl,
-  createTargetSigner,
-  evaluateRedirectTarget,
-  sanitizeInboundHtml,
-  verifyTargetSignature,
-} from "../src/index.js"
+import { createSafeEmail } from "../src/index.js"
 
 export interface Options {
   secret: string
-  loadMessageHtml: (messageId: string) => Promise<string | null>
+  /** The signed-in reader, or null. */
+  readerOf: (request: Request) => string | null
+  /** The message's HTML when `reader` may read it, else null. */
+  loadMessageHtml: (messageId: string, reader: string) => Promise<string | null>
 }
 
 export function createHandler(options: Options) {
-  async function renderBody(messageId: string): Promise<Response> {
-    const html = await options.loadMessageHtml(messageId)
+  const safeEmail = createSafeEmail({ secret: options.secret })
+
+  async function renderBody(messageId: string, reader: string) {
+    const html = await options.loadMessageHtml(messageId, reader)
 
     if (html === null) {
       return new Response("Not found", { status: 404 })
     }
 
-    const sign = await createTargetSigner(options.secret)
-    const sanitized = await sanitizeInboundHtml({
-      html,
-      messageId,
-      buildRedirectLinkUrl: async ({ url, displayedText }) => {
-        const signature = await sign({
-          purpose: "redirect",
-          messageId,
-          target: url,
-          // Bind the exact label the URL carries, so the text the
-          // confirmation page shows can't be stripped or swapped.
-          context: boundDisplayedLinkText(displayedText),
-        })
+    const body = await safeEmail.render({ html, messageId, reader })
 
-        return `${buildRedirectUrl({ to: url, messageId, displayedText })}&sig=${signature}`
-      },
+    return new Response(`<!DOCTYPE html><meta charset="utf-8">${body.html}`, {
+      headers: safeEmail.frameHeaders,
     })
-
-    return new Response(
-      `<!DOCTYPE html><meta charset="utf-8">${sanitized.html}`,
-      {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "content-security-policy": buildMessageFrameCsp(),
-          "x-content-type-options": "nosniff",
-          "referrer-policy": "no-referrer",
-        },
-      }
-    )
   }
 
-  async function redirect(url: URL): Promise<Response> {
-    const to = url.searchParams.get("to") ?? ""
-    const messageId = url.searchParams.get("messageId") ?? ""
-    const displayedText = url.searchParams.get("text")
-    const valid = await verifyTargetSignature({
-      purpose: "redirect",
-      messageId,
-      target: to,
-      context: displayedText ?? "",
-      secret: options.secret,
-      signature: url.searchParams.get("sig"),
-    })
-
-    if (!valid) {
-      return new Response("Invalid link signature.", { status: 403 })
-    }
-
-    const decision = evaluateRedirectTarget(to)
+  async function confirmLink(request: Request, reader: string) {
+    const decision = await safeEmail.openLink(request.url)
 
     if (decision.kind === "refused") {
-      return new Response("This link cannot be opened.", { status: 400 })
+      return new Response("This link cannot be opened.", { status: 403 })
+    }
+
+    if ((await options.loadMessageHtml(decision.messageId, reader)) === null) {
+      return new Response("Not found", { status: 404 })
     }
 
     // Every link is confirmed, headed by the real host. The link text
@@ -91,8 +52,8 @@ export function createHandler(options: Options) {
     // the reader saw.
     const host = escapeHtml(decision.destination.host)
     const href = escapeHtml(decision.destination.href)
-    const label = displayedText
-      ? `<p>Link text in the email: <bdi>${escapeHtml(displayedText)}</bdi></p>`
+    const label = decision.linkText
+      ? `<p>Link text in the email: <bdi>${escapeHtml(decision.linkText)}</bdi></p>`
       : ""
 
     return new Response(
@@ -110,15 +71,21 @@ export function createHandler(options: Options) {
   }
 
   return async (request: Request): Promise<Response> => {
+    const reader = options.readerOf(request)
+
+    if (reader === null) {
+      return new Response("Sign in first.", { status: 401 })
+    }
+
     const url = new URL(request.url)
     const body = /^\/messages\/([^/]+)\/body$/.exec(url.pathname)
 
     if (body?.[1]) {
-      return renderBody(decodeURIComponent(body[1]))
+      return renderBody(decodeURIComponent(body[1]), reader)
     }
 
     if (url.pathname === "/api/redirect") {
-      return redirect(url)
+      return confirmLink(request, reader)
     }
 
     return new Response("Not found", { status: 404 })
