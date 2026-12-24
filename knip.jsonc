@@ -1,7 +1,10 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema-jsonc.json",
-  // Knip reads package.json exports, Vitest and TypeScript on its own.
+  // Knip reads package.json exports and TypeScript on its own.
   "entry": [
+    // Vitest finds these by its default pattern. Knip reads only the browser
+    // suites' config, which names other files.
+    "test/*.test.ts",
     // Run by name from the check:structure script.
     "scripts/structure/*.mjs",
     // Imported only by the Bun, Deno and workerd jobs in CI.

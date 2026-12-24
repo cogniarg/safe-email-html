@@ -171,8 +171,25 @@ pnpm install
 pnpm run typecheck
 pnpm run lint
 pnpm run test
+pnpm run test:browser
 pnpm run build
 ```
+
+`test:browser` parses and loads rendered output in Chromium. It uses the
+installed Chrome, or the Chromium at `BROWSER_PATH`.
+
+Two suites look for bypasses. `test/vectors/corpus.ts` holds known vectors,
+each run as a test with its name. The property tests render generated email,
+200 inputs per property by default. Raise that for a long local run:
+
+```sh
+PROPERTY_RUNS=20000 pnpm run test
+```
+
+A failing property prints its seed, path and smallest counterexample. Pass
+the seed and path to `fc.assert` to replay it, and add the counterexample to
+the corpus once it is fixed. If it is a bypass, report it privately first
+(see [Security](#security)).
 
 ## Security
 
