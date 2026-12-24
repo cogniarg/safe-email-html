@@ -34,6 +34,11 @@ caller signs, verifies or builds URLs any more.
 - **Tokens use a new key derivation salt,** so URLs minted by 0.2.x stop
   opening after the upgrade. Rendered bodies already open in a browser need a
   reload.
+- **Security: attributes are read and written as a browser does** (also fixed
+  in 0.2.4). A name in capitals (`HREF`, `SRC`, `STYLE`) skipped link
+  confirmation, image blocking and the style filter, and an entity encoded more
+  than once could reach the browser as CSS the style filter never saw. Values
+  in the output now escape `&`, `<` and `>`.
 
 ## 0.2.3
 

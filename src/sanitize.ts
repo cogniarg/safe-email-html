@@ -3,7 +3,12 @@ import createDOMPurify from "dompurify"
 import { extractDocumentBody } from "./document-body.js"
 import { filterInlineStyles } from "./inline-styles.js"
 import { type MediatedUrlMinter, rewriteMediatedUrls } from "./mediated-urls.js"
-import { createSanitizerWindow, parseSanitizerHtml } from "./sanitizer-dom.js"
+import {
+  createSanitizerWindow,
+  lowercaseAttributeNames,
+  type SanitizerContainerElement,
+  serializeContents,
+} from "./sanitizer-dom.js"
 
 /**
  * Upper bound on the HTML fed to the sanitizer. Inbound bodies beyond this
@@ -162,7 +167,7 @@ export async function sanitizeBody(
   // linkedom's DOMParser does not relocate stray content into <body> the
   // way a spec HTML parser does; feeding it a complete document keeps the
   // parsed body (which DOMPurify sanitizes and serializes) populated.
-  const sanitized = purifier.sanitize(
+  const body = purifier.sanitize(
     `<html><head></head><body>${boundedHtml}</body></html>`,
     {
       ALLOWED_TAGS,
@@ -177,19 +182,21 @@ export async function sanitizeBody(
       // detached subtrees). Every tag legitimate email markup uses is in
       // ALLOWED_TAGS, so content loss only hits markup we mean to drop.
       KEEP_CONTENT: false,
+      // The rewrite pass reads the values DOMPurify checked. Serializing and
+      // parsing again in between would decode their entities a second time.
+      RETURN_DOM: true,
     }
-  )
+  ) as unknown as SanitizerContainerElement
 
-  const { document } = parseSanitizerHtml(
-    `<!DOCTYPE html><html><head></head><body>${sanitized}</body></html>`
-  )
-  const hasRemoteImages = await rewriteMediatedUrls(document, minter, {
+  lowercaseAttributeNames(body)
+
+  const hasRemoteImages = await rewriteMediatedUrls(body, minter, {
     remoteImages,
   })
-  filterInlineStyles(document)
+  filterInlineStyles(body)
 
   return {
-    html: document.body.innerHTML,
+    html: serializeContents(body),
     hasRemoteImages,
   }
 }
