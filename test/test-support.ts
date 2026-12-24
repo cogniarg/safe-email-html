@@ -23,6 +23,16 @@ export function sanitize(html: string, remoteImages = false) {
   })
 }
 
+/** Renders `html` like `sanitize`, but leaves checking the output to the caller. */
+export async function renderHtml(
+  html: string,
+  remoteImages = false
+): Promise<string> {
+  const input = { html, messageId: MESSAGE_ID, reader: READER, remoteImages }
+
+  return (await safeEmail.render(input)).html
+}
+
 /** Every value of `attribute` in rendered HTML, entity-decoded. */
 export function attributeValues(
   html: string,

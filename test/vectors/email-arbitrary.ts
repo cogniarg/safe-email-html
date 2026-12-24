@@ -150,3 +150,5 @@ export const emailHtml = fc
 
 /** Generated inputs per property. Raise PROPERTY_RUNS for a long local run. */
 export const PROPERTY_RUNS = Number(process.env.PROPERTY_RUNS ?? 200)
+
+export const PROPERTY_TIMEOUT_MS = 5_000 + PROPERTY_RUNS * 50

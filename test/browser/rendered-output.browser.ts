@@ -2,9 +2,13 @@ import * as fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { treeViolations } from "../parser-differential.js"
-import { MESSAGE_ID, READER, safeEmail } from "../test-support.js"
+import { renderHtml } from "../test-support.js"
 import { CORPUS } from "../vectors/corpus.js"
-import { emailHtml, PROPERTY_RUNS } from "../vectors/email-arbitrary.js"
+import {
+  emailHtml,
+  PROPERTY_RUNS,
+  PROPERTY_TIMEOUT_MS,
+} from "../vectors/email-arbitrary.js"
 import { openChromium } from "./chromium.js"
 
 let chromium: Awaited<ReturnType<typeof openChromium>>
@@ -14,16 +18,10 @@ beforeAll(async () => {
 })
 afterAll(() => chromium?.close())
 
-async function render(html: string, remoteImages = false): Promise<string> {
-  const input = { html, messageId: MESSAGE_ID, reader: READER, remoteImages }
-
-  return (await safeEmail.render(input)).html
-}
-
 async function violations(html: string): Promise<Array<string>> {
   const [blocked, loaded] = await chromium.parse([
-    await render(html, false),
-    await render(html, true),
+    await renderHtml(html, false),
+    await renderHtml(html, true),
   ])
 
   return [
@@ -62,7 +60,7 @@ describe("known vectors in Chromium", () => {
     expect(await violations(html)).toEqual([])
 
     // An attached image is the only request a body may make unasked.
-    const effects = (await chromium.load(await render(html))).filter(
+    const effects = (await chromium.load(await renderHtml(html))).filter(
       (effect) =>
         !effect.startsWith("requested https://app.example/api/inline-image?t=")
     )
@@ -82,6 +80,6 @@ describe("any generated email in Chromium", () => {
         { numRuns: PROPERTY_RUNS }
       )
     },
-    5_000 + PROPERTY_RUNS * 50
+    PROPERTY_TIMEOUT_MS
   )
 })

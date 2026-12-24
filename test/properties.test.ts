@@ -2,16 +2,12 @@ import * as fc from "fast-check"
 import { describe, expect, it } from "vitest"
 
 import { outputViolations } from "./parser-differential.js"
-import { MESSAGE_ID, READER, safeEmail } from "./test-support.js"
-import { emailHtml, PROPERTY_RUNS } from "./vectors/email-arbitrary.js"
-
-const TIMEOUT = 5_000 + PROPERTY_RUNS * 50
-
-async function render(html: string, remoteImages = false): Promise<string> {
-  const input = { html, messageId: MESSAGE_ID, reader: READER, remoteImages }
-
-  return (await safeEmail.render(input)).html
-}
+import { renderHtml } from "./test-support.js"
+import {
+  emailHtml,
+  PROPERTY_RUNS,
+  PROPERTY_TIMEOUT_MS,
+} from "./vectors/email-arbitrary.js"
 
 /** A second render drops or replaces mediated URLs, since it did not mint them. */
 function withoutUrls(html: string): string {
@@ -28,14 +24,17 @@ describe("any generated email", () => {
           fc.boolean(),
           async (html, remoteImages) => {
             expect(
-              outputViolations(await render(html, remoteImages), remoteImages)
+              outputViolations(
+                await renderHtml(html, remoteImages),
+                remoteImages
+              )
             ).toEqual([])
           }
         ),
         { numRuns: PROPERTY_RUNS }
       )
     },
-    TIMEOUT
+    PROPERTY_TIMEOUT_MS
   )
 
   it(
@@ -43,13 +42,13 @@ describe("any generated email", () => {
     async () => {
       await fc.assert(
         fc.asyncProperty(emailHtml, async (html) => {
-          const once = await render(html)
+          const once = await renderHtml(html)
 
-          expect(withoutUrls(await render(once))).toBe(withoutUrls(once))
+          expect(withoutUrls(await renderHtml(once))).toBe(withoutUrls(once))
         }),
         { numRuns: PROPERTY_RUNS }
       )
     },
-    TIMEOUT
+    PROPERTY_TIMEOUT_MS
   )
 })
