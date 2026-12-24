@@ -216,6 +216,84 @@ describe("mediated URLs", async () => {
     expect(html).not.toContain("evil.example")
   })
 
+  it.each([
+    ["two backslashes", "\\\\evil.example/x", "https://evil.example/x"],
+    ["a slash and a backslash", "/\\evil.example/x", "https://evil.example/x"],
+    [
+      "a scheme with mixed slashes",
+      "https:/\\evil.example/x",
+      "https://evil.example/x",
+    ],
+    [
+      "a tab inside the scheme",
+      "ht\ttps://evil.example/x",
+      "https://evil.example/x",
+    ],
+    [
+      "a newline between the slashes",
+      "/\n/evil.example/x",
+      "https://evil.example/x",
+    ],
+    [
+      "a control character in front",
+      "\u0001//evil.example/x",
+      "https://evil.example/x",
+    ],
+    [
+      "capitals and a default port",
+      "HTTPS://EVIL.example:443/x",
+      "https://evil.example/x",
+    ],
+    [
+      "userinfo",
+      "https://bank.example@evil.example/x",
+      "https://bank.example@evil.example/x",
+    ],
+    // A browser resolves a slashless URL against the page when the schemes
+    // match, and as absolute when they differ. The library can't know the
+    // scheme the app is served on, and the sender meant a remote page, so the
+    // link confirmation gets both.
+    ["no slashes, http", "http:evil.example/x", "http://evil.example/x"],
+    ["no slashes, https", "https:evil.example/x", "https://evil.example/x"],
+  ])(
+    "mints the URL the browser would fetch: %s",
+    async (_, written, parsed) => {
+      const { html, hasRemoteImages } = await sanitize(
+        `<a href="${written}">x</a><img src="${written}">`
+      )
+      const [payload = ""] = (attributeValues(html, "href")[0] ?? "")
+        .replace("/api/redirect?t=", "")
+        .split(".")
+
+      // The token holds the parsed form, not what the sender wrote.
+      expect(JSON.parse(Buffer.from(payload, "base64url").toString()).u).toBe(
+        parsed
+      )
+      expect(await linkTargets(html)).toEqual([parsed])
+      expect(hasRemoteImages).toBe(true)
+      expect(html).toContain(`data-original-src="${parsed}" src="about:blank"`)
+    }
+  )
+
+  it.each([
+    ["one backslash, a path on the app", "\\evil.example"],
+    ["a relative path", "steal/path"],
+    ["an absolute path", "/api/delete"],
+    ["a host that does not parse", "https://["],
+    ["no host", "https://"],
+    ["ftp", "ftp://evil.example/x"],
+    ["data", "data:text/html,x"],
+    ["the empty string", ""],
+  ])("leaves a link and an image without a URL: %s", async (_, written) => {
+    const { html, hasRemoteImages } = await sanitize(
+      `<a href="${written}">x</a><img src="${written}">`
+    )
+
+    expect(attributeValues(html, "href")).toEqual([])
+    expect(attributeValues(html, "src")).toEqual(["about:blank"])
+    expect(hasRemoteImages).toBe(false)
+  })
+
   it("treats slashless https: image sources as remote", async () => {
     const { html, hasRemoteImages } = await sanitize(
       '<img src="https:tracker.example/pixel.gif">'

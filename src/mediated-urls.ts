@@ -7,11 +7,7 @@
  */
 
 import type { SanitizerDocument, SanitizerElement } from "./sanitizer-dom.js"
-import {
-  boundLinkText,
-  isRemoteUrl,
-  stripUrlControlCharacters,
-} from "./url-policy.js"
+import { boundLinkText, parseUrl, remoteUrl } from "./url-policy.js"
 
 /** Links past this many per message stay visible but inert. */
 export const MAX_REWRITTEN_REMOTE_LINKS = 512
@@ -69,20 +65,22 @@ async function rewriteImages(
   for (const image of document.querySelectorAll("img")) {
     const source = image.getAttribute("src")
 
-    if (source !== null && isRemoteUrl(source)) {
-      hasRemoteImages = true
-      const absoluteSource = absolutizeRemoteUrl(source)
+    if (source === null) {
+      continue
+    }
 
-      image.setAttribute("data-original-src", absoluteSource)
+    const target = remoteUrl(source)
+
+    if (target !== null) {
+      hasRemoteImages = true
+      image.setAttribute("data-original-src", target)
       sources.push([
         image,
         minter && remoteImages
-          ? remote.mint(absoluteSource, () =>
-              minter.remoteImage(absoluteSource)
-            )
+          ? remote.mint(target, () => minter.remoteImage(target))
           : undefined,
       ])
-    } else if (source !== null) {
+    } else {
       // Every other src is blanked unless it names an inline image.
       // Schemeless srcs (including the empty string) resolve against the body
       // route itself, so a message could fan out authenticated same-origin
@@ -137,15 +135,15 @@ async function rewriteLinks(
 
   for (const anchor of document.querySelectorAll("a")) {
     const href = anchor.getAttribute("href")
+    const target = href === null ? null : remoteUrl(href)
 
-    if (href !== null && isRemoteUrl(href)) {
+    if (target !== null) {
       // Everything navigable to a remote authority, including scheme-relative
       // `//host/...` URLs, which the browser resolves to https, goes through
       // the link confirmation.
       if (minter === null || minted.length >= MAX_REWRITTEN_REMOTE_LINKS) {
         anchor.removeAttribute("href")
       } else {
-        const target = absolutizeRemoteUrl(href)
         const linkText = boundLinkText(displayedLinkLabel(anchor))
 
         minted.push(
@@ -178,13 +176,13 @@ async function rewriteLinks(
  * a sender that kept the brackets still names the same attachment.
  */
 function inlineImageContentId(source: string): string | null {
-  const match = /^cid:(.+)$/is.exec(stripUrlControlCharacters(source))
+  const url = parseUrl(source)
 
-  if (!match?.[1]) {
+  if (url?.protocol !== "cid:" || url.href === "cid:") {
     return null
   }
 
-  let contentId = match[1]
+  let contentId = url.href.slice("cid:".length)
 
   try {
     contentId = decodeURIComponent(contentId)
@@ -212,28 +210,7 @@ function displayedLinkLabel(anchor: SanitizerElement): string {
 }
 
 function isAllowedDirectLink(href: string): boolean {
-  return /^(?:mailto|tel):/i.test(stripUrlControlCharacters(href))
-}
+  const protocol = parseUrl(href)?.protocol
 
-function absolutizeRemoteUrl(url: string): string {
-  // Strip the same characters a browser's URL parser would, so the URL we
-  // rewrite (and sign) is the one the browser would have navigated.
-  const trimmed = stripUrlControlCharacters(url)
-
-  if (trimmed.startsWith("//")) {
-    return `https:${trimmed}`
-  }
-
-  // Slashless `http:host/path` is still an absolute remote URL to a spec
-  // URL parser; normalize to the canonical `http://host/path` form so
-  // policy checks and signatures see what the browser would fetch.
-  if (/^https?:(?!\/\/)/i.test(trimmed)) {
-    try {
-      return new URL(trimmed).href
-    } catch {
-      return trimmed
-    }
-  }
-
-  return trimmed
+  return protocol === "mailto:" || protocol === "tel:"
 }
