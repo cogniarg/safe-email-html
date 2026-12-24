@@ -58,8 +58,10 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/node": "26.6.11",
+    "fast-check": "5.0.1",
     "knip": "6.49.0",
     "parse5": "8.1.1",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.169.0"

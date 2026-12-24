@@ -70,20 +70,10 @@ export function checkSanitizedHtml(
   sanitized: string,
   remoteImages: boolean
 ): void {
-  // The example body route serves `<!DOCTYPE html><meta charset>` + output;
-  // the charset declaration does not change how a string parses.
-  const first = parse(`<!DOCTYPE html>${sanitized}`, FRAME_PARSE)
-  const reserialized = serialize(first)
-  const violations = [...descendants(first)].flatMap((node) =>
-    nodeViolations(node, remoteImages)
-  )
+  const { first, reserialized, second } = parseTwice(sanitized)
+  const violations = treeViolations(first, remoteImages)
 
-  if (
-    !isDeepStrictEqual(
-      snapshot(first),
-      snapshot(parse(reserialized, FRAME_PARSE))
-    )
-  ) {
+  if (!isDeepStrictEqual(snapshot(first), snapshot(second))) {
     violations.push(`the tree changes when reparsed: ${reserialized}`)
   }
 
@@ -92,6 +82,43 @@ export function checkSanitizedHtml(
       `Sanitized output breaks an invariant:\n- ${violations.join("\n- ")}\nOutput: ${sanitized}`
     )
   }
+}
+
+/** The document an integrator serves in the frame, without its `<meta charset>`. */
+export function frameDocument(sanitized: string): string {
+  return `<!DOCTYPE html>${sanitized}`
+}
+
+/** The frame document's tree, and the tree its own serialization parses to. */
+function parseTwice(sanitized: string) {
+  const first = parse(frameDocument(sanitized), FRAME_PARSE)
+  const reserialized = serialize(first)
+
+  return { first, reserialized, second: parse(reserialized, FRAME_PARSE) }
+}
+
+/**
+ * The allowlist invariants `sanitized` breaks in either parse. Unlike
+ * `checkSanitizedHtml` it accepts a tree that changes between the two:
+ * misnested but allowlisted markup does that and is harmless.
+ */
+export function outputViolations(
+  sanitized: string,
+  remoteImages: boolean
+): Array<string> {
+  const { first, second } = parseTwice(sanitized)
+
+  return [first, second].flatMap((root) => treeViolations(root, remoteImages))
+}
+
+/** The allowlist invariants broken under `root`, a tree in parse5's shape. */
+export function treeViolations(
+  root: Node,
+  remoteImages: boolean
+): Array<string> {
+  return [...descendants(root)].flatMap((node) =>
+    nodeViolations(node, remoteImages)
+  )
 }
 
 function nodeViolations(node: Node, remoteImages: boolean): Array<string> {
@@ -145,15 +172,26 @@ function attributeViolations(
       : [`<${tag} ${name}="${value}"> is unexpected`]
   }
 
+  // DOMPurify cannot remove `is` from an element, so it empties it.
+  if (name === "is" && value === "") {
+    return []
+  }
+
   if (!ALLOWED_ATTR.includes(name)) {
     return [`<${tag} ${name}> is not allowlisted`]
   }
 
-  if (name === "href" && !isMintedOrDirectLink(value)) {
+  // Only `<a>` navigates and only `<img>` loads among the allowlisted
+  // elements; on any other, `href` and `src` do nothing.
+  if (tag === "a" && name === "href" && !isMintedOrDirectLink(value)) {
     return [`<${tag} href="${value}"> is not a minted link`]
   }
 
-  if (name === "src" && !isAllowedImageSource(value, remoteImages)) {
+  if (
+    tag === "img" &&
+    name === "src" &&
+    !isAllowedImageSource(value, remoteImages)
+  ) {
     return [
       `<${tag} src="${value}"> is not allowed when remote images are ${remoteImages ? "on" : "off"}`,
     ]
