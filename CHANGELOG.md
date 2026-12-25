@@ -12,6 +12,10 @@ Security release. Upgrade from any earlier version.
   writes them. A signed URL appears as `?to=…&amp;messageId=…` in the HTML.
   Browsers read it the same, but code that extracts URLs from the HTML as text
   has to decode the entity.
+- **New installs work again.** DOMPurify 3.5.2, published on 20 December 2026,
+  requires a DOM method that linkedom lacks, so a fresh install of 0.2.3 threw
+  "DOMPurify reports the sanitizer DOM environment is unsupported" for every
+  message.
 
 ## 0.2.3
 
