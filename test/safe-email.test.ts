@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { createSafeEmail } from "../src/index.js"
+import { createTokenCodec } from "../src/mediated-url-token.js"
 import {
   attributeValues,
   MESSAGE_ID,
@@ -121,10 +122,21 @@ describe("openLink", () => {
     ])
   })
 
-  it("refuses a minted link whose destination does not parse", async () => {
-    expect(
-      await safeEmail.openLink(await firstHref('<a href="https://[">x</a>'))
-    ).toEqual({ kind: "refused", reason: "unsafe-destination" })
+  it("refuses a token whose destination is not an http(s) URL", async () => {
+    // `render` mints only parsed http(s) URLs, so seal these by hand.
+    for (const target of ["https://[", "ftp://evil.example/"]) {
+      const token = await createTokenCodec(SECRET).seal({
+        kind: "link",
+        messageId: MESSAGE_ID,
+        target,
+        linkText: "x",
+      })
+
+      expect(await safeEmail.openLink(`/api/redirect?t=${token}`)).toEqual({
+        kind: "refused",
+        reason: "unsafe-destination",
+      })
+    }
   })
 
   it("bounds the link text without splitting a surrogate pair", async () => {
