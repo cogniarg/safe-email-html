@@ -46,6 +46,7 @@
     "check:structure": "pnpm run check:line-limit && pnpm run check:unused",
     "check:line-limit": "node scripts/structure/check-line-limit.mjs",
     "check:unused": "knip --no-progress",
+    "check:package": "pnpm pack --out package.tgz && publint --strict package.tgz && attw --profile esm-only package.tgz",
     "format": "biome check --write .",
     "test": "vitest run",
     "test:workerd": "node test/workerd-smoke.mjs",
@@ -56,10 +57,12 @@
     "linkedom": "^0.18.12"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.6",
     "@biomejs/biome": "2.6.9",
     "@types/node": "26.6.11",
     "knip": "6.49.0",
     "parse5": "8.1.1",
+    "publint": "0.3.25",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.169.0"
