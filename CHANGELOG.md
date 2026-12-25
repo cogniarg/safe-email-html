@@ -34,6 +34,11 @@ caller signs, verifies or builds URLs any more.
 - **Tokens use a new key derivation salt,** so URLs minted by 0.2.x stop
   opening after the upgrade. Rendered bodies already open in a browser need a
   reload.
+- **New installs work again.** DOMPurify 3.5.2, published on 20 December 2026,
+  requires a DOM method that linkedom lacks, so a fresh install of 0.2.3 threw
+  "DOMPurify reports the sanitizer DOM environment is unsupported" for every
+  message. The sanitizer now provides the method. CI installs the packed
+  package with its newest allowed dependencies every day.
 
 ## 0.2.3
 
