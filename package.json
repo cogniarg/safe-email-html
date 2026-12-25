@@ -48,6 +48,7 @@
     "check:unused": "knip --no-progress",
     "format": "biome check --write .",
     "test": "vitest run",
+    "test:browser": "vitest run --config vitest.browser.config.ts",
     "test:workerd": "node test/workerd-smoke.mjs",
     "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run check:structure && pnpm run test && pnpm run build"
   },
@@ -58,8 +59,10 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@types/node": "26.6.11",
+    "fast-check": "5.0.1",
     "knip": "6.49.0",
     "parse5": "8.1.1",
+    "playwright-core": "1.66.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.169.0"

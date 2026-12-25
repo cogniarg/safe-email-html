@@ -23,6 +23,16 @@ export function sanitize(html: string, remoteImages = false) {
   })
 }
 
+/** Renders `html` like `sanitize`, but leaves checking the output to the caller. */
+export async function renderHtml(
+  html: string,
+  remoteImages = false
+): Promise<string> {
+  const input = { html, messageId: MESSAGE_ID, reader: READER, remoteImages }
+
+  return (await safeEmail.render(input)).html
+}
+
 /** Every value of `attribute` in rendered HTML, entity-decoded. */
 export function attributeValues(
   html: string,
@@ -52,4 +62,28 @@ export function openImages(
       .filter((src) => src !== "about:blank")
       .map((src) => safeEmail.openImage(src, options))
   )
+}
+
+/**
+ * The mediated URLs in rendered HTML that this instance did not mint for
+ * MESSAGE_ID. The invariant check sees only their shape.
+ */
+export async function forgedUrls(html: string): Promise<Array<string>> {
+  const urls = [
+    ...attributeValues(html, "href"),
+    ...attributeValues(html, "src"),
+  ].filter((url) => url.startsWith("/api/"))
+  const forged = await Promise.all(
+    urls.map(async (url) => {
+      const decision = url.startsWith("/api/redirect?")
+        ? await safeEmail.openLink(url)
+        : await safeEmail.openImage(url)
+
+      return decision.kind === "refused"
+        ? decision.reason === "invalid-token"
+        : decision.messageId !== MESSAGE_ID
+    })
+  )
+
+  return urls.filter((_, index) => forged[index])
 }

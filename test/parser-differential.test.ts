@@ -54,6 +54,11 @@ describe("checkSanitizedHtml", () => {
       '<p style="color: red; position: fixed">x</p>',
       "<p style> sets position",
     ],
+    [
+      "a CSS function that loads a URL",
+      '<p style="background: url(/x.png)">x</p>',
+      '<p style="background: url(/x.png)"> calls a forbidden CSS function',
+    ],
     ["a comment", "<p>x</p><!-- y -->", "#comment is not allowlisted"],
     [
       "attributes a document parse merges onto <body>",
