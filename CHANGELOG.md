@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.4
+
+Security release. Upgrade from any earlier version.
+
+- **Attributes are read and written as a browser does.** A name in capitals
+  (`HREF`, `SRC`, `STYLE`) skipped link confirmation, image blocking and the
+  style filter, and an entity encoded more than once could reach the browser as
+  CSS the style filter never saw.
+- Attribute values in the output now escape `&`, `<` and `>`, as a browser
+  writes them. A signed URL appears as `?to=…&amp;messageId=…` in the HTML.
+  Browsers read it the same, but code that extracts URLs from the HTML as text
+  has to decode the entity.
+
 ## 0.2.3
 
 - **Images attached to the message can now render.** An `<img>` whose `src`

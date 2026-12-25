@@ -1,0 +1,136 @@
+/**
+ * linkedom keeps attribute names in the case the sender wrote and leaves `&`
+ * unescaped when it serializes a value. A browser does neither, so the
+ * sanitizer has to read and write attributes the browser's way.
+ */
+import { parseFragment, serialize } from "parse5"
+import { describe, expect, it } from "vitest"
+
+import { ALLOWED_ATTR } from "../src/sanitize.js"
+import { renderChecked } from "./parser-differential.js"
+
+/** Renders with every link and image signed, and checks the invariants. */
+function sanitize(html: string) {
+  return renderChecked(html)
+}
+
+describe("attribute names in capitals", () => {
+  it("sends the link through the redirect", async () => {
+    const { html } = await sanitize(
+      '<A HREF="https://evil.example/login">https://mybank.example</A>'
+    )
+
+    expect(html).toMatch(/ href="\/api\/redirect\?[^"]*"/)
+    expect(html).not.toContain('"https://evil.example')
+  })
+
+  it("blanks the remote image and reports it", async () => {
+    const { html, hasRemoteImages } = await sanitize(
+      '<IMG SRC="https://tracker.example/pixel.gif">'
+    )
+
+    expect(hasRemoteImages).toBe(true)
+    expect(html).toContain(' src="about:blank"')
+  })
+
+  it("filters the inline style", async () => {
+    const { html } = await sanitize(
+      '<p STYLE="position: fixed; color: red; background: url(/x)">x</p>'
+    )
+
+    expect(html).toBe('<p style="color: red">x</p>')
+  })
+
+  it("keeps the first of two attributes that differ only in case", async () => {
+    const { html } = await sanitize(
+      '<a HREF="https://first.example/" href="mailto:second@acme.example">x</a>' +
+        '<p style="color: red" STYLE="position: fixed">x</p>'
+    )
+
+    expect(html).toContain("first.example")
+    expect(html).not.toContain("second")
+    expect(html).not.toContain("fixed")
+  })
+})
+
+describe("entities in attribute values", () => {
+  it.each([
+    ["a fragment", (body: string) => body],
+    ["a document", (body: string) => `<html><body>${body}</body></html>`],
+  ])("filters the style of %s as the browser reads it", async (_, wrap) => {
+    for (let depth = 0; depth < 5; depth += 1) {
+      const amp = `&${"amp;".repeat(depth)}`
+      const { html } = await sanitize(
+        wrap(
+          `<p style="color: red${amp}#59position: fixed">x</p>` +
+            `<p style="background: ${amp}#117rl(//evil.example/a)">x</p>`
+        )
+      )
+
+      expect(serialize(parseFragment(html))).not.toContain("url(")
+    }
+  })
+})
+
+/** The attributes a browser reads on the first element of `html`. */
+function attributesInBrowser(html: string): Record<string, string> {
+  const [element] = parseFragment(html).childNodes
+
+  return element && "attrs" in element
+    ? Object.fromEntries(element.attrs.map(({ name, value }) => [name, value]))
+    : {}
+}
+
+describe("every allowlisted attribute", () => {
+  // The rewrite pass changes these three on purpose; the tests above cover them.
+  const inert = ALLOWED_ATTR.filter(
+    (name) => !["href", "src", "style"].includes(name)
+  )
+  const values = [
+    "plain",
+    "AT&T",
+    "a &lt; b",
+    "&amp;amp;#59x",
+    "&#34 onclick=x",
+    "&quot;&gt;&lt;b&gt;",
+    "caf&eacute; &NotEqualTilde;",
+    "&copy=1&copy;",
+    "<i>\"'`",
+    "\u{1f600}é",
+  ]
+
+  it.each(inert)(
+    "reads the same before and after a render: %s",
+    async (name) => {
+      for (const written of [
+        name,
+        name.toUpperCase(),
+        `${name[0]?.toUpperCase()}${name.slice(1)}`,
+      ]) {
+        for (const value of values) {
+          const source = `<p ${written}="${value.replaceAll('"', "&quot;")}">x</p>`
+          const inDocument = `<html><body>${source}</body></html>`
+
+          for (const input of [source, inDocument]) {
+            const { html } = await sanitize(input)
+
+            expect(attributesInBrowser(html)).toEqual(
+              attributesInBrowser(source)
+            )
+          }
+        }
+      }
+    }
+  )
+
+  it("writes no attribute name in capitals", async () => {
+    const source = ALLOWED_ATTR.map((name) => {
+      const tag = name === "href" ? "a" : name === "src" ? "img" : "p"
+
+      return `<${tag} ${name.toUpperCase()}="1">`
+    }).join("")
+    const { html } = await sanitize(source)
+
+    expect(html.match(/\s[A-Z][\w-]*=/g)).toBeNull()
+  })
+})

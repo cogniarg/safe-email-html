@@ -17,6 +17,7 @@ interface SanitizerElement {
   setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
   querySelectorAll(selector: string): Iterable<SanitizerElement>
+  attributes: Iterable<{ name: string; value: string }>
   textContent: string | null
 }
 
@@ -27,11 +28,11 @@ interface SanitizerNode {
 }
 
 interface SanitizerContainerElement extends SanitizerNode {
+  querySelectorAll(selector: string): Iterable<SanitizerElement>
   getAttribute(name: string): string | null
   setAttribute(name: string, value: string): void
   appendChild(node: SanitizerNode): unknown
   innerHTML: string
-  outerHTML: string
 }
 
 interface SanitizerDocument extends SanitizerNode {
@@ -48,7 +49,66 @@ interface SanitizerRealm {
 }
 
 function parseSanitizerHtml(html: string): SanitizerRealm {
-  return parseHTML(html) as unknown as SanitizerRealm
+  const realm = parseHTML(html) as unknown as SanitizerRealm
+
+  lowercaseAttributeNames(realm.document)
+
+  return realm
+}
+
+/**
+ * Gives every attribute the name a browser's parser would. linkedom keeps the
+ * case the sender wrote and matches names exactly, so `HREF` is invisible to
+ * `getAttribute("href")`. Of two names that differ only in case, a browser
+ * keeps the first.
+ */
+function lowercaseAttributeNames(root: {
+  querySelectorAll(selector: string): Iterable<SanitizerElement>
+}): void {
+  for (const element of root.querySelectorAll("*")) {
+    const attributes = [...element.attributes]
+
+    if (attributes.every(({ name }) => name === name.toLowerCase())) {
+      continue
+    }
+
+    const values = new Map<string, string>()
+
+    for (const { name, value } of attributes) {
+      const lowercased = name.toLowerCase()
+
+      if (!values.has(lowercased)) {
+        values.set(lowercased, value)
+      }
+    }
+
+    for (const { name } of attributes) {
+      element.removeAttribute(name)
+    }
+
+    for (const [name, value] of values) {
+      element.setAttribute(name, value)
+    }
+  }
+}
+
+/**
+ * The HTML inside `container`, with attribute values escaped as a browser
+ * would. linkedom writes `&` as it is, so an entity the sender encoded twice
+ * would decode to something no filter saw. Call it last: it leaves the
+ * escaped values in the document.
+ */
+function serializeContents(container: SanitizerContainerElement): string {
+  for (const element of container.querySelectorAll("*")) {
+    for (const attribute of element.attributes) {
+      attribute.value = attribute.value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+    }
+  }
+
+  return container.innerHTML
 }
 
 /**
@@ -393,7 +453,7 @@ export async function sanitizeInboundHtml({
   // linkedom's DOMParser does not relocate stray content into <body> the
   // way a spec HTML parser does; feeding it a complete document keeps the
   // parsed body (which DOMPurify sanitizes and serializes) populated.
-  const sanitized = purifier.sanitize(
+  const body = purifier.sanitize(
     `<html><head></head><body>${boundedHtml}</body></html>`,
     {
       ALLOWED_TAGS,
@@ -408,30 +468,31 @@ export async function sanitizeInboundHtml({
       // detached subtrees). Every tag legitimate email markup uses is in
       // ALLOWED_TAGS, so content loss only hits markup we mean to drop.
       KEEP_CONTENT: false,
+      // The rewrite pass reads the values DOMPurify checked. Serializing and
+      // parsing again in between would decode their entities a second time.
+      RETURN_DOM: true,
     }
-  )
+  ) as unknown as SanitizerContainerElement
 
-  const { document } = parseSanitizerHtml(
-    `<!DOCTYPE html><html><head></head><body>${sanitized}</body></html>`
-  )
+  lowercaseAttributeNames(body)
 
   const hasRemoteImages = await rewriteImages(
-    document,
+    body,
     remoteImages,
     buildRemoteImageUrl,
     buildInlineImageUrl
   )
-  await rewriteLinks(document, buildRedirectLinkUrl)
-  filterInlineStyles(document)
+  await rewriteLinks(body, buildRedirectLinkUrl)
+  filterInlineStyles(body)
 
   return {
-    html: document.body.innerHTML,
+    html: serializeContents(body),
     hasRemoteImages,
   }
 }
 
 async function rewriteImages(
-  document: SanitizerDocument,
+  document: SanitizerContainerElement,
   remoteImages: RemoteImageMode,
   buildRemoteImageUrl: (url: string) => Promise<string> | string,
   buildInlineImageUrl: (
@@ -515,7 +576,7 @@ function inlineImageContentId(source: string): string | null {
 }
 
 async function rewriteLinks(
-  document: SanitizerDocument,
+  document: SanitizerContainerElement,
   buildRedirectLinkUrl: (input: {
     url: string
     displayedText: string
@@ -670,12 +731,15 @@ function extractDocumentBody(html: string): string {
   }
 
   if (wrapperStyle === "") {
-    return wrapper.innerHTML
+    return serializeContents(wrapper)
   }
 
   wrapper.setAttribute("style", wrapperStyle)
 
-  return wrapper.outerHTML
+  const container = document.createElement("div")
+  container.appendChild(wrapper)
+
+  return serializeContents(container)
 }
 
 /**
@@ -821,7 +885,7 @@ function sanitizeStyleAttribute(css: string): string | null {
   return kept.length > 0 ? kept.join("; ") : null
 }
 
-function filterInlineStyles(document: SanitizerDocument): void {
+function filterInlineStyles(document: SanitizerContainerElement): void {
   for (const styled of document.querySelectorAll("[style]")) {
     const filtered = sanitizeStyleAttribute(styled.getAttribute("style") ?? "")
 

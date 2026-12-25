@@ -20,7 +20,8 @@ async function bodyOf(id: string) {
 }
 
 async function follow(response: Response) {
-  const href = /href="([^"]+)"/.exec(await response.text())?.[1] ?? ""
+  const written = /href="([^"]+)"/.exec(await response.text())?.[1] ?? ""
+  const href = written.replaceAll("&amp;", "&")
 
   return handle(new Request(new URL(href, "https://app.example")))
 }
