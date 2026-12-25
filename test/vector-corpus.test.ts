@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { outputViolations } from "./parser-differential.js"
-import { renderHtml } from "./test-support.js"
+import { forgedUrls, renderHtml } from "./test-support.js"
 import { CORPUS } from "./vectors/corpus.js"
 
 describe("known vectors", () => {
@@ -11,6 +11,7 @@ describe("known vectors", () => {
         const output = await renderHtml(input, remoteImages)
 
         expect(outputViolations(output, remoteImages)).toEqual([])
+        expect(await forgedUrls(output)).toEqual([])
       }
     }
   })

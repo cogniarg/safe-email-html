@@ -197,6 +197,14 @@ function attributeViolations(
     ]
   }
 
+  // Read from the parsed value, so nothing the parser decodes can hide it.
+  if (
+    name === "style" &&
+    /(?:url|image-set|cross-fade|expression)\s*\(/i.test(value)
+  ) {
+    return [`<${tag} style="${value}"> calls a forbidden CSS function`]
+  }
+
   if (name === "style") {
     // ponytail: splits on ";" like the sanitizer does, so it cannot catch a
     // CSS-parser differential; swap in a CSS tokenizer if one is suspected.

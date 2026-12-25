@@ -12,6 +12,14 @@ type Tree = Parameters<typeof treeViolations>[0]
 
 const PAGE_URL = "https://app.example/messages/msg/body"
 
+/** Blocks nothing, and makes Chromium log every script it is about to run. */
+const REPORT_SCRIPTS = {
+  "content-type": "text/html; charset=utf-8",
+  "content-security-policy-report-only": "script-src 'none'",
+}
+
+const SETTLE_MS = 20
+
 // The few DOM types the page function reads. The project compiles without the
 // DOM lib, so library code can't use a DOM by accident.
 interface PageNode {
@@ -55,33 +63,36 @@ export async function openChromium() {
       : { channel: "chrome" }),
   })
   const parser = await browser.newPage()
-  let served = ""
+  const context = await browser.newContext({ serviceWorkers: "block" })
+  let page = await context.newPage()
+  /** The document to serve, until the page has asked for it once. */
+  let unserved: string | null = null
   let effects: Array<string> = []
-  let page = await openRecordedPage()
 
-  async function openRecordedPage() {
-    const opened = await browser.newPage()
+  // Nothing reaches the network: the page is served from here once, and every
+  // other request, a popup's or a navigation's included, is recorded and
+  // dropped.
+  await context.route("**", (route) => {
+    const request = route.request()
 
-    opened.on("dialog", (dialog) => {
-      effects.push(`ran script: ${dialog.type()}(${dialog.message()})`)
-      return dialog.dismiss()
-    })
-    // Nothing reaches the network: the page is served from here, and every
-    // other request, a navigation included, is recorded and dropped.
-    await opened.route("**", (route) => {
-      const url = route.request().url()
+    if (unserved !== null && request.url() === PAGE_URL) {
+      const body = unserved
+      unserved = null
+      return route.fulfill({ headers: REPORT_SCRIPTS, body })
+    }
 
-      if (url === PAGE_URL) {
-        return route.fulfill({ contentType: "text/html", body: served })
-      }
-
-      // A blanked image: the browser answers about:blank itself.
-      if (url !== "about:blank") effects.push(`requested ${url}`)
-      return route.abort()
-    })
-
-    return opened
-  }
+    // A blanked image: the browser answers about:blank itself.
+    if (request.url() !== "about:blank") {
+      effects.push(`requested ${request.url()}`)
+    }
+    return route.abort()
+  })
+  context.on("console", (message) => {
+    if (message.text().includes("Content Security Policy")) {
+      effects.push(`ran script: ${message.text()}`)
+    }
+  })
+  context.on("dialog", (dialog) => dialog.dismiss())
 
   return {
     /** The tree Chromium parses each output into. */
@@ -91,18 +102,23 @@ export async function openChromium() {
         outputs.map(frameDocument)
       )) as Array<Tree>
     },
-    /** Every script run, request and navigation that loading `output` causes. */
+    /**
+     * Every script run, request and navigation `output` causes while it loads
+     * and shortly after.
+     */
     async load(output: string): Promise<Array<string>> {
-      served = frameDocument(output)
-      effects = []
-      await page.goto(PAGE_URL, { waitUntil: "load" })
+      const observed: Array<string> = []
 
-      const observed = effects
+      effects = observed
+      unserved = frameDocument(output)
+      await page.goto(PAGE_URL, { waitUntil: "load" })
+      // Declarative navigations start after the load event.
+      await page.waitForTimeout(SETTLE_MS)
 
       if (observed.length > 0) {
         // It may still be navigating, which would interrupt the next load.
         await page.close()
-        page = await openRecordedPage()
+        page = await context.newPage()
       }
 
       return observed

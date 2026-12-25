@@ -2,7 +2,7 @@ import * as fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { treeViolations } from "../parser-differential.js"
-import { renderHtml } from "../test-support.js"
+import { attributeValues, forgedUrls, renderHtml } from "../test-support.js"
 import { CORPUS } from "../vectors/corpus.js"
 import {
   emailHtml,
@@ -31,14 +31,28 @@ async function violations(html: string): Promise<Array<string>> {
 }
 
 describe("the browser itself", () => {
-  it("reports scripts, requests and navigations", async () => {
-    const effects = await chromium.load(
-      '<img src="https://evil.example/x.png" onerror="alert(1)">' +
-        '<meta http-equiv="refresh" content="0;url=https://evil.example/">'
+  it.each([
+    [
+      "a request",
+      '<img src="https://evil.example/x.png">',
+      "requested https://evil.example/x.png",
+    ],
+    [
+      "a request for the page itself",
+      '<img src="">x<img src="body">',
+      "requested https://app.example/messages/msg/body",
+    ],
+    [
+      "a navigation",
+      '<meta http-equiv="refresh" content="0;url=https://evil.example/">',
+      "requested https://evil.example/",
+    ],
+    ["a script with no visible effect", "<script>1</script>", "ran script: "],
+    ["an event handler", '<img src="x" onerror="1">', "ran script: "],
+  ])("reports %s", async (_, html, effect) => {
+    expect(await chromium.load(html)).toContainEqual(
+      expect.stringContaining(effect)
     )
-
-    expect(effects).toContain("requested https://evil.example/x.png")
-    expect(effects).toContain("ran script: alert(1)")
   })
 
   it("parses into a tree the invariants can fail on", async () => {
@@ -60,12 +74,13 @@ describe("known vectors in Chromium", () => {
     expect(await violations(html)).toEqual([])
 
     // An attached image is the only request a body may make unasked.
-    const effects = (await chromium.load(await renderHtml(html))).filter(
-      (effect) =>
-        !effect.startsWith("requested https://app.example/api/inline-image?t=")
-    )
+    const output = await renderHtml(html)
+    const attached = attributeValues(output, "src")
+      .filter((src) => src.startsWith("/api/inline-image?"))
+      .map((src) => `requested https://app.example${src}`)
 
-    expect(effects).toEqual([])
+    expect(await forgedUrls(output)).toEqual([])
+    expect(new Set(await chromium.load(output))).toEqual(new Set(attached))
   })
 })
 

@@ -67,6 +67,8 @@ const EMAIL: Record<string, string> = {
     '<a href="&#1;https://a.example/">a</a>',
   "a scheme-relative link and image":
     '<a href="//a.example/">a</a><img src="//a.example/x.png">',
+  "forged mediated URLs":
+    '<a href="/api/redirect?t=forged">a</a><img src="/api/inline-image?t=forged"><img src="/api/img-proxy?t=forged">',
   "a form that posts elsewhere":
     '<form action="https://a.example/"><input name="p"><button formaction="https://b.example/">a</button></form>',
   "a base element":
@@ -98,6 +100,9 @@ const EMAIL: Record<string, string> = {
 }
 
 export const CORPUS: ReadonlyArray<Vector> = [
-  ...dompurify.map(({ name, html }) => ({ name: `DOMPurify ${name}`, html })),
+  ...dompurify.vectors.map(({ name, html }) => ({
+    name: `DOMPurify ${name}`,
+    html,
+  })),
   ...Object.entries(EMAIL).map(([name, html]) => ({ name, html })),
 ]

@@ -63,3 +63,27 @@ export function openImages(
       .map((src) => safeEmail.openImage(src, options))
   )
 }
+
+/**
+ * The mediated URLs in rendered HTML that this instance did not mint for
+ * MESSAGE_ID. The invariant check sees only their shape.
+ */
+export async function forgedUrls(html: string): Promise<Array<string>> {
+  const urls = [
+    ...attributeValues(html, "href"),
+    ...attributeValues(html, "src"),
+  ].filter((url) => url.startsWith("/api/"))
+  const forged = await Promise.all(
+    urls.map(async (url) => {
+      const decision = url.startsWith("/api/redirect?")
+        ? await safeEmail.openLink(url)
+        : await safeEmail.openImage(url)
+
+      return decision.kind === "refused"
+        ? decision.reason === "invalid-token"
+        : decision.messageId !== MESSAGE_ID
+    })
+  )
+
+  return urls.filter((_, index) => forged[index])
+}
