@@ -172,7 +172,11 @@ pnpm run typecheck
 pnpm run lint
 pnpm run test
 pnpm run build
+pnpm run test:fresh-install
 ```
+
+`test:fresh-install` packs the build, installs it in a temporary folder with
+the newest dependencies its ranges allow, and renders a message.
 
 ## Security
 
