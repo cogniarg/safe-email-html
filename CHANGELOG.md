@@ -39,7 +39,8 @@ caller signs, verifies or builds URLs any more.
   parsed form (`HTTPS://Example.com` becomes `https://example.com/`), links
   written with backslashes (`\\host`) are confirmed instead of losing their
   `href`, and a link whose URL doesn't parse loses its `href` instead of being
-  refused after the click.
+  refused after the click. An image whose URL doesn't parse no longer counts
+  for `hasRemoteImages`.
 
 ## 0.2.3
 

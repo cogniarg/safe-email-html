@@ -71,9 +71,12 @@ writes it into the body.
 scheme-relative `//host` and slashless `http:host` forms. The platform's own
 URL parser reads each `href` and `src`, so control characters, tabs and
 backslashes mean what they mean to a browser, and the token carries the parsed
-URL. Links that are relative or don't parse lose their `href`: a relative one
-would re-enter your body route with
-attacker-chosen query parameters. Only `mailto:` and `tel:` navigate directly.
+URL. The library doesn't know your page's address, so it settles two cases by
+rule: `//host` becomes `https:`, and `http:host` names a host, although a
+browser would read it as a relative path on a page with the same scheme. Links
+that are relative or don't parse lose their `href`: a relative one would
+re-enter your body route with attacker-chosen query parameters.
+Only `mailto:` and `tel:` navigate directly.
 Every link gets `target="_blank" rel="noopener noreferrer"`.
 
 **Work is bounded.** Input is capped at 1M characters. At most 512 links

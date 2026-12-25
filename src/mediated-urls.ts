@@ -182,12 +182,15 @@ function inlineImageContentId(source: string): string | null {
     return null
   }
 
-  let contentId = url.href.slice("cid:".length)
+  // A "%" that starts no escape is part of the Content-ID as written.
+  let contentId = url.href
+    .slice("cid:".length)
+    .replace(/%(?![\da-f]{2})/gi, "%25")
 
   try {
     contentId = decodeURIComponent(contentId)
   } catch {
-    // A stray "%" is not an escape: keep the Content-ID as written.
+    // Escapes that aren't UTF-8 name no text: keep them.
   }
 
   return contentId.replace(/^<(.+)>$/s, "$1")

@@ -140,6 +140,7 @@ describe("mediated URLs", async () => {
         '<img src="CID:logo@mail.example">' +
         '<img src=" cid:%3Cphoto%201%40mail.example%3E">' +
         '<img src="cid:100%">' +
+        '<img src="cid:café%@mail.example">' +
         '<img src="cid:">' +
         '<img src="https://tracker.example/pixel.gif">'
     )
@@ -153,6 +154,7 @@ describe("mediated URLs", async () => {
         "logo@mail.example",
         "photo 1@mail.example",
         "100%",
+        "café%@mail.example",
       ].map((contentId) => ({
         kind: "inline",
         messageId: MESSAGE_ID,
@@ -160,7 +162,7 @@ describe("mediated URLs", async () => {
         contentId,
       }))
     )
-    expect(sources.slice(4)).toEqual(["about:blank", "about:blank"])
+    expect(sources.slice(5)).toEqual(["about:blank", "about:blank"])
     // Attached images are not remote: they load without the opt-in.
     expect(hasRemoteImages).toBe(true)
     expect(html).not.toContain("cid:")
@@ -256,7 +258,7 @@ describe("mediated URLs", async () => {
     ["no slashes, http", "http:evil.example/x", "http://evil.example/x"],
     ["no slashes, https", "https:evil.example/x", "https://evil.example/x"],
   ])(
-    "mints the URL the browser would fetch: %s",
+    "mints the parsed URL of a reference with a host: %s",
     async (_, written, parsed) => {
       const { html, hasRemoteImages } = await sanitize(
         `<a href="${written}">x</a><img src="${written}">`
