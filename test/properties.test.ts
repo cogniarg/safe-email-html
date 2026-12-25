@@ -11,16 +11,16 @@ import {
 
 /**
  * What a second render has to leave alone. It did not mint the URLs of the
- * first, so it drops those links, blanks those images and forgets their
- * original address.
+ * first, so it drops those links and images, and with them the addresses of
+ * blanked images.
  */
 function withoutMintedUrls(html: string): string {
   return html
     .replace(/ href="\/api\/redirect\?t=[^"]*"/g, "")
     .replace(/ data-original-src="[^"]*"/g, "")
     .replace(
-      / src="\/api\/(?:img-proxy|inline-image)\?t=[^"]*"/g,
-      ' src="about:blank"'
+      / src="(?:about:blank|\/api\/(?:img-proxy|inline-image)\?t=[^"]*)"/g,
+      ""
     )
 }
 
