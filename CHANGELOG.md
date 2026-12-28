@@ -4,14 +4,15 @@
 
 Security release. Upgrade from any earlier version.
 
-- **Attributes are read and written as a browser does.** A name in capitals
-  (`HREF`, `SRC`, `STYLE`) skipped link confirmation, image blocking and the
-  style filter, and an entity encoded more than once could reach the browser as
-  CSS the style filter never saw.
-- Attribute values in the output now escape `&`, `<` and `>`, as a browser
-  writes them. A signed URL appears as `?to=…&amp;messageId=…` in the HTML.
-  Browsers read it the same, but code that extracts URLs from the HTML as text
-  has to decode the entity.
+- **Attribute names match in any case, and values are escaped in the output.** A
+  name in capitals (`HREF`, `SRC`, `STYLE`) skipped link confirmation, image
+  blocking and the style filter, and an entity encoded more than once could
+  reach the browser as CSS the style filter never saw.
+- Of two attributes whose names differ only in case, the first counts, as in a
+  browser, even when it is then removed.
+- Attribute values in the output now escape `&`, `<` and `>`. A signed URL
+  appears as `?to=…&amp;messageId=…` in the HTML. Browsers open the same URL,
+  but code that extracts URLs from the HTML as text has to decode the entity.
 - **New installs work again.** DOMPurify 3.5.2, published on 20 December 2026,
   requires a DOM method that linkedom lacks, so a fresh install of 0.2.3 threw
   "DOMPurify reports the sanitizer DOM environment is unsupported" for every
