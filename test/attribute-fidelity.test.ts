@@ -1,7 +1,7 @@
 /**
  * linkedom keeps attribute names in the case the sender wrote and leaves `&`
  * unescaped when it serializes a value. A browser does neither, so the
- * sanitizer has to read and write attributes the browser's way.
+ * sanitizer has to make up for both.
  */
 import { parseFragment, serialize } from "parse5"
 import { describe, expect, it } from "vitest"
@@ -72,6 +72,20 @@ describe("attribute names in capitals", () => {
     expect(html).toBe(
       '<div style="background-color: #ffffff; color: red">x</div>'
     )
+  })
+
+  it.each([
+    [
+      "href",
+      '<a HREF="file:///local.pdf" href="https://example.org/">manual</a>',
+    ],
+    ["id", '<p ID="title" id="two">hello</p>'],
+  ])("drops the second %s when the first is refused", async (name, source) => {
+    for (const input of [source, `<html><body>${source}</body></html>`]) {
+      const { html } = await sanitize(input)
+
+      expect(attributesInBrowser(html)).not.toHaveProperty(name)
+    }
   })
 })
 

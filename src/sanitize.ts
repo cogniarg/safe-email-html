@@ -7,6 +7,7 @@ import {
   createSanitizerWindow,
   lowercaseAttributeNames,
   type SanitizerContainerElement,
+  type SanitizerElement,
   serializeContents,
 } from "./sanitizer-dom.js"
 
@@ -164,6 +165,14 @@ export async function sanitizeBody(
     )
   }
 
+  // Runs on every node DOMPurify keeps, before it filters the attributes. Text
+  // nodes have none.
+  purifier.addHook("beforeSanitizeAttributes", (node) => {
+    if (node.attributes) {
+      lowercaseAttributeNames(node as unknown as SanitizerElement)
+    }
+  })
+
   // linkedom's DOMParser does not relocate stray content into <body> the
   // way a spec HTML parser does; feeding it a complete document keeps the
   // parsed body (which DOMPurify sanitizes and serializes) populated.
@@ -187,8 +196,6 @@ export async function sanitizeBody(
       RETURN_DOM: true,
     }
   ) as unknown as SanitizerContainerElement
-
-  lowercaseAttributeNames(body)
 
   const hasRemoteImages = await rewriteMediatedUrls(body, minter, {
     remoteImages,

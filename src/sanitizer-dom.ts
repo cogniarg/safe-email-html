@@ -1,7 +1,7 @@
 /**
  * The linkedom document DOMPurify runs on: structural types for the nodes the
- * sanitizer touches, the shims DOMPurify needs to work on linkedom, and the
- * places where linkedom reads or writes attributes unlike a browser.
+ * sanitizer touches, the shims DOMPurify needs to work on linkedom, and fixes
+ * for how linkedom handles attribute names and entities in their values.
  */
 import { parseHTML } from "linkedom"
 
@@ -48,50 +48,49 @@ interface SanitizerRealm {
 export function parseSanitizerHtml(html: string): SanitizerRealm {
   const realm = parseHTML(html) as unknown as SanitizerRealm
 
-  lowercaseAttributeNames(realm.document)
+  for (const element of realm.document.querySelectorAll("*")) {
+    lowercaseAttributeNames(element)
+  }
 
   return realm
 }
 
 /**
- * Gives every attribute the name a browser's parser would. linkedom keeps the
- * case the sender wrote and matches names exactly, so `HREF` is invisible to
- * `getAttribute("href")`. Of two names that differ only in case, a browser
- * keeps the first.
+ * Gives the element's attributes the names a browser's parser would. linkedom
+ * keeps the case the sender wrote and matches names exactly, so `HREF` is
+ * invisible to `getAttribute("href")`. Of two names that differ only in case,
+ * a browser keeps the first. Call it before anything removes an attribute:
+ * without the first one, the second would take its place.
  */
-export function lowercaseAttributeNames(root: {
-  querySelectorAll(selector: string): Iterable<SanitizerElement>
-}): void {
-  for (const element of root.querySelectorAll("*")) {
-    const attributes = [...element.attributes]
+export function lowercaseAttributeNames(element: SanitizerElement): void {
+  const attributes = [...element.attributes]
 
-    if (attributes.every(({ name }) => name === name.toLowerCase())) {
-      continue
+  if (attributes.every(({ name }) => name === name.toLowerCase())) {
+    return
+  }
+
+  const values = new Map<string, string>()
+
+  for (const { name, value } of attributes) {
+    const lowercased = name.toLowerCase()
+
+    if (!values.has(lowercased)) {
+      values.set(lowercased, value)
     }
+  }
 
-    const values = new Map<string, string>()
+  for (const { name } of attributes) {
+    element.removeAttribute(name)
+  }
 
-    for (const { name, value } of attributes) {
-      const lowercased = name.toLowerCase()
-
-      if (!values.has(lowercased)) {
-        values.set(lowercased, value)
-      }
-    }
-
-    for (const { name } of attributes) {
-      element.removeAttribute(name)
-    }
-
-    for (const [name, value] of values) {
-      element.setAttribute(name, value)
-    }
+  for (const [name, value] of values) {
+    element.setAttribute(name, value)
   }
 }
 
 /**
- * The HTML inside `container`, with attribute values escaped as a browser
- * would. linkedom writes `&` as it is, so an entity the sender encoded twice
+ * The HTML inside `container`, with `&`, `<` and `>` escaped in attribute
+ * values. linkedom writes `&` as it is, so an entity the sender encoded twice
  * would decode to something no filter saw. Call it last: it leaves the
  * escaped values in the document.
  */
