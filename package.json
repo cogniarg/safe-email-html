@@ -49,6 +49,7 @@
     "format": "biome check --write .",
     "test": "vitest run",
     "test:workerd": "node test/workerd-smoke.mjs",
+    "test:fresh-install": "node test/fresh-install.mjs",
     "prepublishOnly": "pnpm run typecheck && pnpm run lint && pnpm run check:structure && pnpm run test && pnpm run build"
   },
   "dependencies": {

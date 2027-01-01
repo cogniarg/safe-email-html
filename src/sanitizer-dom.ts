@@ -85,6 +85,11 @@ export function createSanitizerWindow(): SanitizerRealm["window"] {
       parseSanitizerHtml(
         "<!DOCTYPE html><html><head></head><body></body></html>"
       ).document,
+    // DOMPurify 3.5.2+ requires this method. Reject the message if parsing
+    // fails.
+    createDocument: () => {
+      throw new Error("The sanitizer DOM could not parse the message body.")
+    },
   }
 
   for (const name of [
