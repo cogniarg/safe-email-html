@@ -37,8 +37,8 @@ caller signs, verifies or builds URLs any more.
 - **New installs work again.** DOMPurify 3.5.2, published on 20 December 2026,
   requires a DOM method that linkedom lacks, so a fresh install of 0.2.3 threw
   "DOMPurify reports the sanitizer DOM environment is unsupported" for every
-  message. The sanitizer now provides the method. CI installs the packed
-  package with its newest allowed dependencies every day.
+  message. The sanitizer now provides the method. Every day, CI tests the
+  packed package with a fresh npm install without a lockfile.
 
 ## 0.2.3
 

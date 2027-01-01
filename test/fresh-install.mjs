@@ -1,8 +1,8 @@
 /**
- * Installs the packed package the way a new adopter would, with the newest
- * dependencies its ranges allow, and runs test/runtime-smoke.js on it. The
- * other suites use the lockfile, so they can't see a dependency release that
- * breaks new installs. Needs `pnpm run build` first.
+ * Installs the packed package the way a new adopter would, with a fresh npm
+ * install without a lockfile, and runs test/runtime-smoke.js on it. The other
+ * suites use the lockfile, so they can't see a dependency release that breaks
+ * new installs. Needs `pnpm run build` first.
  */
 import { execSync } from "node:child_process"
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"

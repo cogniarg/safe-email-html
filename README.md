@@ -175,8 +175,8 @@ pnpm run build
 pnpm run test:fresh-install
 ```
 
-`test:fresh-install` packs the build, installs it in a temporary folder with
-the newest dependencies its ranges allow, and renders a message.
+`test:fresh-install` packs the build, installs it in a temporary folder with a
+fresh npm install without a lockfile, and renders a message.
 
 ## Security
 

@@ -1,8 +1,8 @@
 name: Fresh install
 
-# CI runs on the lockfile. New adopters get the newest dependencies the ranges
-# allow, and a dependency release can break them with no commit here, so this
-# also runs every day.
+# CI runs on the lockfile. New adopters do a fresh npm install without a
+# lockfile, and a dependency release can break them with no commit here, so
+# this also runs every day.
 on:
   push:
     branches: [main]
@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   fresh-install:
-    name: Packed package with the newest dependencies
+    name: Packed package, fresh npm install without a lockfile
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
