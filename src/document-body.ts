@@ -2,6 +2,7 @@ import {
   parseSanitizerHtml,
   type SanitizerContainerElement,
   type SanitizerNode,
+  serializeContents,
 } from "./sanitizer-dom.js"
 
 const ELEMENT_NODE = 1
@@ -100,10 +101,13 @@ export function extractDocumentBody(html: string): string {
   }
 
   if (wrapperStyle === "") {
-    return wrapper.innerHTML
+    return serializeContents(wrapper)
   }
 
   wrapper.setAttribute("style", wrapperStyle)
 
-  return wrapper.outerHTML
+  const container = document.createElement("div")
+  container.appendChild(wrapper)
+
+  return serializeContents(container)
 }

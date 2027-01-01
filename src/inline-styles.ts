@@ -1,4 +1,4 @@
-import type { SanitizerDocument } from "./sanitizer-dom.js"
+import type { SanitizerContainerElement } from "./sanitizer-dom.js"
 
 /**
  * Inline style properties allowed to survive sanitization: the
@@ -143,7 +143,7 @@ function sanitizeStyleAttribute(css: string): string | null {
   return kept.length > 0 ? kept.join("; ") : null
 }
 
-export function filterInlineStyles(document: SanitizerDocument): void {
+export function filterInlineStyles(document: SanitizerContainerElement): void {
   for (const styled of document.querySelectorAll("[style]")) {
     const filtered = sanitizeStyleAttribute(styled.getAttribute("style") ?? "")
 

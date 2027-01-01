@@ -1,6 +1,7 @@
 /**
  * The linkedom document DOMPurify runs on: structural types for the nodes the
- * sanitizer touches, and the shims DOMPurify needs to work on linkedom.
+ * sanitizer touches, the shims DOMPurify needs to work on linkedom, and fixes
+ * for how linkedom handles attribute names and entities in their values.
  */
 import { parseHTML } from "linkedom"
 
@@ -13,6 +14,7 @@ export interface SanitizerElement {
   setAttribute(name: string, value: string): void
   removeAttribute(name: string): void
   querySelectorAll(selector: string): Iterable<SanitizerElement>
+  attributes: Iterable<{ name: string; value: string }>
   textContent: string | null
 }
 
@@ -23,14 +25,14 @@ export interface SanitizerNode {
 }
 
 export interface SanitizerContainerElement extends SanitizerNode {
+  querySelectorAll(selector: string): Iterable<SanitizerElement>
   getAttribute(name: string): string | null
   setAttribute(name: string, value: string): void
   appendChild(node: SanitizerNode): unknown
   innerHTML: string
-  outerHTML: string
 }
 
-export interface SanitizerDocument extends SanitizerNode {
+interface SanitizerDocument extends SanitizerNode {
   body: SanitizerContainerElement
   createElement(tagName: string): SanitizerContainerElement
   querySelectorAll(selector: string): Iterable<SanitizerElement>
@@ -44,7 +46,67 @@ interface SanitizerRealm {
 }
 
 export function parseSanitizerHtml(html: string): SanitizerRealm {
-  return parseHTML(html) as unknown as SanitizerRealm
+  const realm = parseHTML(html) as unknown as SanitizerRealm
+
+  for (const element of realm.document.querySelectorAll("*")) {
+    lowercaseAttributeNames(element)
+  }
+
+  return realm
+}
+
+/**
+ * Gives the element's attributes the names a browser's parser would. linkedom
+ * keeps the case the sender wrote and matches names exactly, so `HREF` is
+ * invisible to `getAttribute("href")`. Of two names that differ only in case,
+ * a browser keeps the first. Call it before anything removes an attribute:
+ * without the first one, the second would take its place.
+ */
+export function lowercaseAttributeNames(element: SanitizerElement): void {
+  const attributes = [...element.attributes]
+
+  if (attributes.every(({ name }) => name === name.toLowerCase())) {
+    return
+  }
+
+  const values = new Map<string, string>()
+
+  for (const { name, value } of attributes) {
+    const lowercased = name.toLowerCase()
+
+    if (!values.has(lowercased)) {
+      values.set(lowercased, value)
+    }
+  }
+
+  for (const { name } of attributes) {
+    element.removeAttribute(name)
+  }
+
+  for (const [name, value] of values) {
+    element.setAttribute(name, value)
+  }
+}
+
+/**
+ * The HTML inside `container`, with `&`, `<` and `>` escaped in attribute
+ * values. linkedom writes `&` as it is, so an entity the sender encoded twice
+ * would decode to something no filter saw. Call it last: it leaves the
+ * escaped values in the document.
+ */
+export function serializeContents(
+  container: SanitizerContainerElement
+): string {
+  for (const element of container.querySelectorAll("*")) {
+    for (const attribute of element.attributes) {
+      attribute.value = attribute.value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+    }
+  }
+
+  return container.innerHTML
 }
 
 /**

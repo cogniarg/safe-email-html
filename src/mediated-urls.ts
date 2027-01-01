@@ -6,7 +6,10 @@
  * cannot turn one render into unbounded cryptographic work.
  */
 
-import type { SanitizerDocument, SanitizerElement } from "./sanitizer-dom.js"
+import type {
+  SanitizerContainerElement,
+  SanitizerElement,
+} from "./sanitizer-dom.js"
 import {
   boundLinkText,
   isRemoteUrl,
@@ -44,7 +47,7 @@ export interface MediatedUrlMinter {
  * so loading them tells the sender nothing.
  */
 export async function rewriteMediatedUrls(
-  document: SanitizerDocument,
+  document: SanitizerContainerElement,
   minter: MediatedUrlMinter | null,
   { remoteImages }: { remoteImages: boolean }
 ): Promise<boolean> {
@@ -57,7 +60,7 @@ export async function rewriteMediatedUrls(
 }
 
 async function rewriteImages(
-  document: SanitizerDocument,
+  document: SanitizerContainerElement,
   minter: MediatedUrlMinter | null,
   remoteImages: boolean
 ): Promise<boolean> {
@@ -130,7 +133,7 @@ class BoundedMints {
 }
 
 async function rewriteLinks(
-  document: SanitizerDocument,
+  document: SanitizerContainerElement,
   minter: MediatedUrlMinter | null
 ): Promise<void> {
   const minted: Array<Promise<void>> = []
